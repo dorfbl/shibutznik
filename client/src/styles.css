@@ -856,7 +856,6 @@ main { display: block; }
   border-radius: var(--r-lg);
 }
 .status-card-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.status-card strong { font-size: 1.15rem; font-weight: 700; line-height: 1.25; }
 .status-card .pill { background: var(--turf-dim); border-color: color-mix(in srgb, var(--turf) 25%, transparent); color: var(--turf); }
 .status-card .credit-pill { background: var(--warn-dim); border-color: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--warn); }
 
@@ -1744,22 +1743,10 @@ button.formation-player { cursor: grab; }
   border-top: 0;
 }
 
-/* ---- fixture status: compact badge + a sheet to jump to any other state,
-       instead of spelling every state out in a row ---- */
-.status-change-btn {
-  flex: none;
-  padding: 7px 12px;
-  font-size: .82rem;
-  gap: 6px;
-  border-radius: var(--r-pill);
-}
-.status-change-btn svg { width: 14px; height: 14px; }
-
-/* Generic sheet chrome, shared by the fixture status picker (.status-sheet)
-   and the notification center (.notif-sheet): full-width on mobile as a
+/* Generic bottom-sheet chrome (.status-sheet), used by the notification
+   center (.notif-sheet): full-width on mobile as a
    true bottom sheet (see the @media block below), a centered card on
-   desktop. Content inside each is its own thing (.status-option rows vs
-   .notif-row rows). */
+   desktop. */
 .status-sheet,
 .notif-sheet {
   width: min(420px, 100%);
@@ -1791,41 +1778,6 @@ button.formation-player { cursor: grab; }
    trailing item in an already-flex header row, so let it lay out normally. */
 .status-sheet-head .modal-close { position: static; flex: none; }
 
-.status-option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 12px;
-  margin-bottom: 8px;
-  background: var(--sunken);
-  border: 1.5px solid var(--line-soft);
-  border-radius: var(--r-lg);
-  text-align: start;
-  min-height: 60px;
-}
-.status-option:last-child { margin-bottom: 0; }
-.status-option:hover:not(:disabled) { border-color: var(--line-hover); background: var(--surface-2); }
-.status-option:disabled { cursor: default; }
-.status-option-icon {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--bg-2);
-  border: 1.5px solid var(--line);
-  color: var(--ink-4);
-}
-.status-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.status-option-text strong { font-size: .94rem; font-weight: 700; color: var(--ink-2); }
-.status-option-text span { font-size: .76rem; color: var(--ink-4); font-weight: 600; }
-.status-option.current { border-color: var(--acc); background: var(--acc-dim); }
-.status-option.current .status-option-icon { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
-.status-option.current .status-option-text strong { color: var(--ink); }
-.status-option-check { flex: none; color: var(--acc); }
 
 /* Mobile: a true bottom sheet — anchored to the bottom edge, full width,
    rounded only at the top, with a drag-handle affordance (visual only;
@@ -3007,7 +2959,6 @@ body.modal-open {
   .metric span { font-size: .7rem; }
 
   .status-card { padding: 13px; gap: 8px; }
-  .status-card strong { font-size: 1.05rem; }
 
   .notice { padding: 9px 11px; font-size: .82rem; gap: 8px; }
   .info-note-body { margin-top: 4px; }
@@ -4432,11 +4383,6 @@ html, body { max-width: 100%; overflow-x: hidden; touch-action: manipulation; }
 .notice.tone-standby svg     { color: var(--warn); }
 .notice.tone-payment_pending { background: var(--bad-dim);  border-color: color-mix(in srgb, var(--bad) 28%, transparent);  color: var(--bad); }
 .notice.tone-payment_pending svg { color: var(--bad); }
-.status-card .status-line.attending       { color: var(--ok); }
-.status-card .status-line.standby         { color: var(--warn); }
-.status-card .status-line.payment_pending { color: var(--bad); }
-.status-card .status-line.cancelled,
-.status-card .status-line.not_attending   { color: var(--ink-3); }
 
 /* ---- Round timeline ---- */
 .round-card { display: grid; gap: 14px; align-content: start; }
@@ -4446,7 +4392,7 @@ html, body { max-width: 100%; overflow-x: hidden; touch-action: manipulation; }
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--steps, 5), minmax(0, 1fr));
   position: relative;
 }
 .round-timeline::before {
@@ -4472,6 +4418,34 @@ html, body { max-width: 100%; overflow-x: hidden; touch-action: manipulation; }
 .round-step.now { color: var(--ink); font-weight: 700; }
 .round-step.now .round-dot { border-color: var(--acc); box-shadow: 0 0 0 4px var(--acc-dim); }
 .round-step.now .round-dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
+.round-step.off { color: var(--ink-2); font-weight: 700; }
+.round-step.off .round-dot { background: var(--ink-4); border-color: var(--ink-4); color: var(--surface); }
+/* Admin track: each step is tappable to move the fixture there. */
+.round-step-btn {
+  all: unset;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  cursor: pointer;
+  border-radius: var(--r-md);
+  padding-block: 2px 4px;
+}
+.round-step-btn:hover .round-dot { border-color: var(--acc); }
+.round-step-btn:hover .round-label { color: var(--ink); }
+.round-step-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+/* Player's own registration steps, in the hero status card. The current
+   step takes the colour of where the player stands. */
+.status-card .round-timeline { width: 100%; margin-top: 4px; }
+.status-card .status-caption { color: var(--ink-3); line-height: 1.5; }
+.status-card.tone-standby .round-step.now { color: var(--warn); }
+.status-card.tone-standby .round-step.now .round-dot { border-color: var(--warn); box-shadow: 0 0 0 4px var(--warn-dim); }
+.status-card.tone-standby .round-step.now .round-dot::after { background: var(--warn); }
+.status-card.tone-payment_pending .round-step.now { color: var(--bad); }
+.status-card.tone-payment_pending .round-step.now .round-dot { border-color: var(--bad); box-shadow: 0 0 0 4px var(--bad-dim); }
+.status-card.tone-payment_pending .round-step.now .round-dot::after { background: var(--bad); }
+.status-card.tone-attending .round-step.done:last-child { color: var(--ok); font-weight: 700; }
 
 /* ---- Admin: mode strip + next step ---- */
 .admin-mode-bar {

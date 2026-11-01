@@ -1112,12 +1112,6 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
               <button className="danger" onClick={() => submit(false)}><X size={18} /> לא מגיע</button>
             </div>
           )}
-          {canRegister && isSignedUp && (
-            <div className={`notice tone-${registration?.status}`}>
-              {registration?.status === "attending" ? <Check size={18} /> : <Clock size={18} />}
-              {signedUpText(registration?.status)}
-            </div>
-          )}
           {!canRegister && (
             <div className="notice">
               {isRoundOver(bundle?.match?.status) ? <Flag size={18} /> : <Bell size={18} />}
@@ -1169,7 +1163,6 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
           // No lineup yet: say where the round stands instead of an empty card.
           <>
             <p className="eyebrow">המחזור עכשיו</p>
-            <RoundTimeline status={bundle?.match?.status} />
             <p className="muted">{ROUND_CAPTIONS[bundle?.match?.status] || ROUND_CAPTIONS.draft}</p>
           </>
         )}
@@ -1687,19 +1680,9 @@ function QuestionField({ question, value, onChange, onToggleOption }) {
 }
 
 function StatusCard({ registration, player }) {
-  const labels = {
-    attending: "רשום למשחק",
-    not_attending: "סימנת שלא תגיע",
-    standby: "ברשימת המתנה",
-    payment_pending: "ממתין לתשלום",
-    cancelled: "ביטול ממתין לטיפול"
-  };
-  // A cancelled registration keeps status='cancelled' after review; the outcome
-  // lives in cancellation_review, so show that once the admin has decided.
-  const reviewed = registration?.status === "cancelled" && registration?.cancellation_review;
-  const label = reviewed ? `הביטול טופל · ${registration.cancellation_review}` : labels[registration?.status];
+  const { steps, tone, caption } = playerRegistrationSteps(registration, player);
   return (
-    <div className="status-card">
+    <div className={`status-card tone-${tone || "none"}`}>
       <div className="status-card-pills">
         <span className="pill">{player?.is_monthly_member ? "מנוי פעיל" : "מזדמן"}</span>
         {player?.credits > 0 && (
@@ -1708,8 +1691,8 @@ function StatusCard({ registration, player }) {
           </span>
         )}
       </div>
-      <strong className={`status-line ${reviewed ? "" : registration?.status || ""}`}>{label || "לא נרשמת עדיין"}</strong>
-      {reviewed && <small>הביטול נבדק. אפשר להירשם שוב למחזור הבא.</small>}
+      <StepTrack steps={steps} label="הסטטוס שלי במחזור" />
+      <small className="status-caption">{caption}</small>
     </div>
   );
 }
@@ -1943,8 +1926,8 @@ function MyHistoryCard({ player }) {
 // (never again after a decline, tracked in localStorage — never nagging).
 // Where a player sees a notification again after tapping the OS push (or
 // if they never enabled push at all) — a bottom sheet listing everything
-// they were ever sent, newest first. Same sheet chrome as FixtureStatusSheet
-// (.notif-sheet shares its CSS with .status-sheet — see styles.css).
+// they were ever sent, newest first. Bottom-sheet chrome lives in the
+// .status-sheet CSS, which .notif-sheet shares — see styles.css.
 function readStoredIdSet(key) {
   try {
     return new Set(JSON.parse(localStorage.getItem(key) || "[]"));
@@ -3563,16 +3546,10 @@ const MATCH_STATES = [
   ["stats_published", "סטטיסטיקות פורסמו", "לפרסם את הסטטיסטיקות?", "כל השחקנים יראו את התוצאות, הטבלה והמצטיינים.", "publish"]
 ];
 
-// The same fixture flow, as the five steps a player actually lives through.
-// Shared by the player's home/lineups/results/stats pages and the admin's
-// control tab, so both sides always see the round in the same shape — and
-// a page with nothing to show yet says where the round stands instead.
-const ROUND_STEPS = ["הרשמה", "שיבוץ", "הרכבים", "משחק", "תוצאות"];
-
-// Index of the step in progress; earlier steps read as done. Published
-// lineups mean the lineup step is done and the game is next; 5 = all done.
-const ROUND_STEP_FOR_STATUS = { draft: 0, teams_draft: 1, teams_published: 3, finished: 4, stats_published: 5 };
-
+// What a player sees on a page that has nothing to show yet: where the
+// round stands, in words. (The fixture's own steps are admin business —
+// players follow their own registration steps instead, see
+// playerRegistrationSteps.)
 const ROUND_CAPTIONS = {
   draft: "שלב ההרשמה. אחרי שתיסגר, ייבנו הקבוצות.",
   teams_draft: "הקבוצות נבנות עכשיו. כשההרכבים יתפרסמו יופיעו כאן המגרש, צבע הקבוצה והחברים שלך.",
@@ -3581,16 +3558,36 @@ const ROUND_CAPTIONS = {
   stats_published: "התוצאות פורסמו ואפשר לראות אותן בלשונית סטטיסטיקות."
 };
 
-function RoundTimeline({ status }) {
-  const current = ROUND_STEP_FOR_STATUS[status] ?? 0;
+function RoundCard({ status, eyebrow = "המחזור עכשיו", caption }) {
   return (
-    <ol className="round-timeline" aria-label="שלבי המחזור">
-      {ROUND_STEPS.map((label, index) => {
-        const state = index < current ? "done" : index === current ? "now" : "todo";
+    <article className="glass round-card">
+      <p className="eyebrow">{eyebrow}</p>
+      <p className="muted">{caption || ROUND_CAPTIONS[status] || ROUND_CAPTIONS.draft}</p>
+    </article>
+  );
+}
+
+// A row of steps joined by a line. Each step is { key, label, state } with
+// state one of done / now / todo / off (off = a dead end, e.g. "not coming").
+// With onSelect, every step but the current one is a button.
+function StepTrack({ steps, label, onSelect }) {
+  return (
+    <ol className="round-timeline" aria-label={label} style={{ "--steps": steps.length }}>
+      {steps.map((step) => {
+        const content = (
+          <>
+            <span className="round-dot" aria-hidden="true">
+              {step.state === "done" && <Check size={12} strokeWidth={3} />}
+              {step.state === "off" && <X size={12} strokeWidth={3} />}
+            </span>
+            <span className="round-label">{step.label}</span>
+          </>
+        );
         return (
-          <li key={label} className={`round-step ${state}`} aria-current={state === "now" ? "step" : undefined}>
-            <span className="round-dot" aria-hidden="true">{state === "done" && <Check size={12} strokeWidth={3} />}</span>
-            <span className="round-label">{label}</span>
+          <li key={step.key} className={`round-step ${step.state}`} aria-current={step.state === "now" ? "step" : undefined}>
+            {onSelect && step.state !== "now"
+              ? <button type="button" className="round-step-btn" onClick={() => onSelect(step.key)}>{content}</button>
+              : content}
           </li>
         );
       })}
@@ -3598,14 +3595,64 @@ function RoundTimeline({ status }) {
   );
 }
 
-function RoundCard({ status, eyebrow = "המחזור עכשיו", caption }) {
-  return (
-    <article className="glass round-card">
-      <p className="eyebrow">{eyebrow}</p>
-      <RoundTimeline status={status} />
-      <p className="muted">{caption || ROUND_CAPTIONS[status] || ROUND_CAPTIONS.draft}</p>
-    </article>
-  );
+// The player's own path through a fixture, not the fixture's: registered →
+// paid (one-timers only; members and credit users skip it) → approved.
+// Standby shows on whichever step the player is waiting at — before paying
+// (no seat yet) or after (paid, waiting for a seat).
+function playerRegistrationSteps(registration, player) {
+  const status = registration?.status;
+  const needsPayment = !player?.is_monthly_member;
+  const paid = Boolean(registration?.payment_confirmed);
+  const steps = [{ key: "registered", label: "נרשמת" }];
+  if (needsPayment) steps.push({ key: "paid", label: "תשלום" });
+  steps.push({ key: "approved", label: "מאושר" });
+
+  let now = 0;
+  let nowLabel = "לא נרשמת";
+  let caption = "עוד לא נרשמת למחזור הזה.";
+  let tone = "";
+  if (status === "not_attending" || status === "cancelled") {
+    const reviewed = status === "cancelled" && registration?.cancellation_review;
+    return {
+      steps: steps.map((step, index) => ({
+        ...step,
+        label: index === 0 ? (status === "cancelled" ? "בוטל" : "לא מגיע") : step.label,
+        state: index === 0 ? "off" : "todo"
+      })),
+      tone: status,
+      caption: status === "not_attending"
+        ? "סימנת שלא תגיע למחזור הזה."
+        : reviewed
+          ? `הביטול טופל · ${registration.cancellation_review}. אפשר להירשם שוב למחזור הבא.`
+          : "הביטול נשלח וממתין לטיפול."
+    };
+  }
+  if (status === "standby") {
+    now = needsPayment && paid ? 2 : 1;
+    nowLabel = paid && needsPayment ? "שולם · בהמתנה" : "בהמתנה";
+    caption = paid || !needsPayment
+      ? "אתה ברשימת ההמתנה. כשיתפנה מקום תאושר אוטומטית."
+      : "אתה ברשימת ההמתנה. כשיתפנה מקום תתבקש לשלם.";
+    tone = "standby";
+  } else if (status === "payment_pending") {
+    now = 1;
+    nowLabel = "ממתין לתשלום";
+    caption = "יש לך מקום במחזור. השלם את התשלום כדי לאשר אותו.";
+    tone = "payment_pending";
+  } else if (status === "attending") {
+    now = steps.length;
+    caption = "אתה רשום ומאושר. נתראה במגרש.";
+    tone = "attending";
+  }
+  return {
+    steps: steps.map((step, index) => ({
+      ...step,
+      label: index === now ? nowLabel : step.label,
+      state: index < now ? "done" : index === now ? "now" : "todo"
+    })),
+    tone,
+    caption
+  };
 }
 
 // The two registration audiences, each an independent switch on the match.
@@ -4333,111 +4380,53 @@ function AdminControlKpis({ bundle, pendingPaymentsCount, pendingJoinRequestsCou
   );
 }
 
-// Compact: the fixture's state is glanced at, not browsed — a badge for the
-// current state and a menu to jump straight to any other one, instead of
-// spelling out every state in a row.
-function FixtureStatusCard({ match, mutate, offerNotification }) {
-  const [open, setOpen] = useState(false);
-  const current = MATCH_STATES.find(([status]) => status === match.status);
-
-  return (
-    <article className="glass fixture-status-card">
-      <div className="flow-head">
-        <div>
-          <p className="eyebrow">מצב המחזור</p>
-          <h2>{current?.[1] || "טיוטה"}</h2>
-        </div>
-        <button type="button" className="status-change-btn" onClick={() => setOpen(true)}>
-          שינוי מצב <ChevronLeft size={14} />
-        </button>
-      </div>
-      {open && <FixtureStatusSheet match={match} mutate={mutate} offerNotification={offerNotification} onClose={() => setOpen(false)} />}
-    </article>
-  );
-}
-
-// One icon per state, purely to give the sheet's rows a quick visual anchor
-// (the label still does the actual explaining).
-const MATCH_STATE_ICONS = {
-  draft: Pencil,
-  teams_draft: Users,
-  teams_published: Trophy,
-  finished: CircleCheck,
-  stats_published: Sparkles
+// Short step labels for the admin's fixture track (the full MATCH_STATES
+// label is too long for five columns on a phone).
+const MATCH_STEP_LABELS = {
+  draft: "טיוטה",
+  teams_draft: "בניית קבוצות",
+  teams_published: "הרכבים",
+  finished: "הסתיים",
+  stats_published: "סטטיסטיקות"
 };
 
-// A bottom sheet on mobile (full-width, slides up, thumb-sized rows) and a
-// centered card on desktop — replaces a cramped dropdown with something that
-// reads as a deliberate, modern "pick one" screen instead of a browser menu.
-function FixtureStatusSheet({ match, mutate, offerNotification, onClose }) {
-  useBackButtonClose(onClose);
+// The fixture's steps and its state in one card: the track shows where the
+// round is, and tapping any other step moves it there (behind that state's
+// confirmation).
+function FixtureStepsCard({ match, mutate, offerNotification }) {
+  const currentIndex = Math.max(0, MATCH_STATES.findIndex(([status]) => status === match.status));
+  const steps = MATCH_STATES.map(([status], index) => ({
+    key: status,
+    label: MATCH_STEP_LABELS[status],
+    state: index < currentIndex ? "done" : index === currentIndex ? "now" : "todo"
+  }));
 
-  useEffect(() => {
-    const scrollY = window.scrollY;
-    const body = document.body;
-    body.classList.add("modal-open");
-    body.style.top = `-${scrollY}px`;
-    return () => {
-      body.classList.remove("modal-open");
-      body.style.top = "";
-      window.scrollTo(0, scrollY);
-    };
-  }, []);
+  function moveTo(status) {
+    const [, , confirmTitle, confirmText, tone] = MATCH_STATES.find(([key]) => key === status);
+    mutate(`/api/admin/matches/${match.id}`, {
+      body: { status },
+      confirm: confirmTitle,
+      confirmText,
+      confirmTone: tone,
+      success: "מצב המחזור עודכן",
+      // Lineups just went public: offer to tell everyone registered.
+      after: status === "teams_published"
+        ? () => offerNotification?.("squad_published", "match", "הרשומים למחזור", { matchId: match.id })
+        : undefined
+    });
+  }
 
-  useEffect(() => {
-    function onKey(event) { if (event.key === "Escape") onClose(); }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-    >
-      <article className="glass status-sheet" role="dialog" aria-modal="true" aria-labelledby="status-sheet-title">
-        <span className="status-sheet-grab" aria-hidden="true" />
-        <div className="status-sheet-head">
-          <h2 id="status-sheet-title">מצב המחזור</h2>
-          <button className="modal-close" aria-label="סגירה" onClick={onClose}><X size={18} /></button>
+  return (
+    <article className="glass round-card fixture-steps-card">
+      <div className="flow-head">
+        <div>
+          <p className="eyebrow">שלבי המחזור</p>
+          <h2>{MATCH_STATES[currentIndex][1]}</h2>
         </div>
-        {MATCH_STATES.map(([status, label, confirmTitle, confirmText, tone]) => {
-          const isCurrent = status === match.status;
-          const Icon = MATCH_STATE_ICONS[status] || Check;
-          return (
-            <button
-              key={status}
-              type="button"
-              className={`status-option ${isCurrent ? "current" : ""}`}
-              disabled={isCurrent}
-              aria-current={isCurrent ? "true" : undefined}
-              onClick={() => {
-                onClose();
-                mutate(`/api/admin/matches/${match.id}`, {
-                  body: { status },
-                  confirm: confirmTitle,
-                  confirmText,
-                  confirmTone: tone,
-                  success: "מצב המחזור עודכן",
-                  // Lineups just went public: offer to tell everyone registered.
-                  after: status === "teams_published"
-                    ? () => offerNotification?.("squad_published", "match", "הרשומים למחזור", { matchId: match.id })
-                    : undefined
-                });
-              }}
-            >
-              <span className="status-option-icon"><Icon size={18} /></span>
-              <span className="status-option-text">
-                <strong>{label}</strong>
-                <span>{isCurrent ? "המצב הנוכחי" : "עבור למצב זה"}</span>
-              </span>
-              {isCurrent && <Check size={18} className="status-option-check" aria-hidden="true" />}
-            </button>
-          );
-        })}
-      </article>
-    </div>,
-    document.body
+      </div>
+      <StepTrack steps={steps} label="שלבי המחזור" onSelect={moveTo} />
+      <p className="muted">לחצו על שלב כדי להעביר אליו את המחזור.</p>
+    </article>
   );
 }
 
@@ -4504,7 +4493,7 @@ function adminNextStep(bundle) {
           }
         : {
             title: `${pitches === 1 ? "מגרש אחד" : `${pitches} מגרשים`} בבנייה`,
-            text: "כשהקבוצות מוכנות, פרסמו את ההרכבים ממצב המחזור למטה.",
+            text: "כשהקבוצות מוכנות, פרסמו את ההרכבים משלבי המחזור למעלה.",
             action: "למגרשים וקבוצות",
             tab: "teams"
           };
@@ -4545,17 +4534,13 @@ function AdminControl({ bundle, mutate, pendingPaymentsCount, pendingJoinRequest
   const match = bundle.match;
   return (
     <>
-      <article className="glass round-card">
-        <p className="eyebrow">שלבי המחזור</p>
-        <RoundTimeline status={match.status} />
-      </article>
+      <FixtureStepsCard match={match} mutate={mutate} offerNotification={offerNotification} />
       <AdminNextStep bundle={bundle} onGoToTab={onGoToTab} />
       <AdminControlKpis
         bundle={bundle}
         pendingPaymentsCount={pendingPaymentsCount}
         pendingJoinRequestsCount={pendingJoinRequestsCount}
       />
-      <FixtureStatusCard match={match} mutate={mutate} offerNotification={offerNotification} />
       <RegistrationStatusCard match={match} mutate={mutate} offerNotification={offerNotification} />
     </>
   );
@@ -8575,13 +8560,6 @@ function canPlayerRegister(match, player) {
   return player?.is_monthly_member
     ? Boolean(match.members_can_register)
     : Boolean(match.one_timers_can_register);
-}
-
-// What to tell a player who is already in the queue.
-function signedUpText(status) {
-  if (status === "payment_pending") return "נרשמת למשחק · ממתין להשלמת תשלום";
-  if (status === "standby") return "נרשמת למשחק · אתה ברשימת ההמתנה";
-  return "נרשמת למשחק · נתראה במגרש";
 }
 
 function registrationClosedText(match, player) {
