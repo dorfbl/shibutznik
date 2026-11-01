@@ -3569,25 +3569,17 @@ function RoundCard({ status, eyebrow = "המחזור עכשיו", caption }) {
 
 // A row of steps joined by a line. Each step is { key, label, state } with
 // state one of done / now / todo / off (off = a dead end, e.g. "not coming").
-// With onSelect, every step but the current one is a button.
-function StepTrack({ steps, label, onSelect }) {
+function StepTrack({ steps, label }) {
   return (
     <ol className="round-timeline" aria-label={label} style={{ "--steps": steps.length }}>
       {steps.map((step) => {
-        const content = (
-          <>
+        return (
+          <li key={step.key} className={`round-step ${step.state}`} aria-current={step.state === "now" ? "step" : undefined}>
             <span className="round-dot" aria-hidden="true">
               {step.state === "done" && <Check size={12} strokeWidth={3} />}
               {step.state === "off" && <X size={12} strokeWidth={3} />}
             </span>
             <span className="round-label">{step.label}</span>
-          </>
-        );
-        return (
-          <li key={step.key} className={`round-step ${step.state}`} aria-current={step.state === "now" ? "step" : undefined}>
-            {onSelect && step.state !== "now"
-              ? <button type="button" className="round-step-btn" onClick={() => onSelect(step.key)}>{content}</button>
-              : content}
           </li>
         );
       })}
@@ -4390,31 +4382,17 @@ const MATCH_STEP_LABELS = {
   stats_published: "סטטיסטיקות"
 };
 
-// The fixture's steps and its state in one card: the track shows where the
-// round is, and tapping any other step moves it there (behind that state's
-// confirmation).
+// The fixture's steps and its state in one card: the track only shows where
+// the round is (tapping it would be too easy while scrolling), and the
+// button opens the picker to move it.
 function FixtureStepsCard({ match, mutate, offerNotification }) {
+  const [open, setOpen] = useState(false);
   const currentIndex = Math.max(0, MATCH_STATES.findIndex(([status]) => status === match.status));
   const steps = MATCH_STATES.map(([status], index) => ({
     key: status,
     label: MATCH_STEP_LABELS[status],
     state: index < currentIndex ? "done" : index === currentIndex ? "now" : "todo"
   }));
-
-  function moveTo(status) {
-    const [, , confirmTitle, confirmText, tone] = MATCH_STATES.find(([key]) => key === status);
-    mutate(`/api/admin/matches/${match.id}`, {
-      body: { status },
-      confirm: confirmTitle,
-      confirmText,
-      confirmTone: tone,
-      success: "מצב המחזור עודכן",
-      // Lineups just went public: offer to tell everyone registered.
-      after: status === "teams_published"
-        ? () => offerNotification?.("squad_published", "match", "הרשומים למחזור", { matchId: match.id })
-        : undefined
-    });
-  }
 
   return (
     <article className="glass round-card fixture-steps-card">
@@ -4423,10 +4401,98 @@ function FixtureStepsCard({ match, mutate, offerNotification }) {
           <p className="eyebrow">שלבי המחזור</p>
           <h2>{MATCH_STATES[currentIndex][1]}</h2>
         </div>
+        <button type="button" className="status-change-btn" onClick={() => setOpen(true)}>
+          שינוי מצב <ChevronLeft size={14} />
+        </button>
       </div>
-      <StepTrack steps={steps} label="שלבי המחזור" onSelect={moveTo} />
-      <p className="muted">לחצו על שלב כדי להעביר אליו את המחזור.</p>
+      <StepTrack steps={steps} label="שלבי המחזור" />
+      {open && <FixtureStatusSheet match={match} mutate={mutate} offerNotification={offerNotification} onClose={() => setOpen(false)} />}
     </article>
+  );
+}
+
+// One icon per state, purely to give the sheet's rows a quick visual anchor
+// (the label still does the actual explaining).
+const MATCH_STATE_ICONS = {
+  draft: Pencil,
+  teams_draft: Users,
+  teams_published: Trophy,
+  finished: CircleCheck,
+  stats_published: Sparkles
+};
+
+// A bottom sheet on mobile (full-width, slides up, thumb-sized rows) and a
+// centered card on desktop — replaces a cramped dropdown with something that
+// reads as a deliberate, modern "pick one" screen instead of a browser menu.
+function FixtureStatusSheet({ match, mutate, offerNotification, onClose }) {
+  useBackButtonClose(onClose);
+
+  useEffect(() => {
+    const scrollY = window.scrollY;
+    const body = document.body;
+    body.classList.add("modal-open");
+    body.style.top = `-${scrollY}px`;
+    return () => {
+      body.classList.remove("modal-open");
+      body.style.top = "";
+      window.scrollTo(0, scrollY);
+    };
+  }, []);
+
+  useEffect(() => {
+    function onKey(event) { if (event.key === "Escape") onClose(); }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <article className="glass status-sheet" role="dialog" aria-modal="true" aria-labelledby="status-sheet-title">
+        <span className="status-sheet-grab" aria-hidden="true" />
+        <div className="status-sheet-head">
+          <h2 id="status-sheet-title">מצב המחזור</h2>
+          <button className="modal-close" aria-label="סגירה" onClick={onClose}><X size={18} /></button>
+        </div>
+        {MATCH_STATES.map(([status, label, confirmTitle, confirmText, tone]) => {
+          const isCurrent = status === match.status;
+          const Icon = MATCH_STATE_ICONS[status] || Check;
+          return (
+            <button
+              key={status}
+              type="button"
+              className={`status-option ${isCurrent ? "current" : ""}`}
+              disabled={isCurrent}
+              aria-current={isCurrent ? "true" : undefined}
+              onClick={() => {
+                onClose();
+                mutate(`/api/admin/matches/${match.id}`, {
+                  body: { status },
+                  confirm: confirmTitle,
+                  confirmText,
+                  confirmTone: tone,
+                  success: "מצב המחזור עודכן",
+                  // Lineups just went public: offer to tell everyone registered.
+                  after: status === "teams_published"
+                    ? () => offerNotification?.("squad_published", "match", "הרשומים למחזור", { matchId: match.id })
+                    : undefined
+                });
+              }}
+            >
+              <span className="status-option-icon"><Icon size={18} /></span>
+              <span className="status-option-text">
+                <strong>{label}</strong>
+                <span>{isCurrent ? "המצב הנוכחי" : "עבור למצב זה"}</span>
+              </span>
+              {isCurrent && <Check size={18} className="status-option-check" aria-hidden="true" />}
+            </button>
+          );
+        })}
+      </article>
+    </div>,
+    document.body
   );
 }
 
@@ -4493,7 +4559,7 @@ function adminNextStep(bundle) {
           }
         : {
             title: `${pitches === 1 ? "מגרש אחד" : `${pitches} מגרשים`} בבנייה`,
-            text: "כשהקבוצות מוכנות, פרסמו את ההרכבים משלבי המחזור למעלה.",
+            text: "כשהקבוצות מוכנות, פרסמו את ההרכבים ב״שינוי מצב״ בשלבי המחזור למעלה.",
             action: "למגרשים וקבוצות",
             tab: "teams"
           };
