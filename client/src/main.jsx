@@ -1128,46 +1128,40 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
         <StatusCard registration={registration} player={player} />
       </article>
 
-      <article className={`glass ${assignment ? "personal-card" : "round-card"}`}>
-        {assignment ? (
-          <>
-            <p className="eyebrow">{isRoundOver(bundle?.match?.status) ? "שיחקת במחזור הזה" : "היום אני משחק"}</p>
-            <AvatarJersey player={player} color={assignment.team.color_hex} large />
-            {/* Pitch and team colour read as one fact — where you play and in
-                which shirt — so they share a line, separated by a swatch. */}
-            <h2 className="assignment-line">
-              <span>{assignment.pitch.label}</span>
-              <span className="assignment-sep" aria-hidden="true">·</span>
-              <span
-                className="assignment-swatch"
-                style={{ background: assignment.team.color_hex }}
-                aria-hidden="true"
+      {/* Only once the player has a team: before that the hero's status
+          steps already say where they stand. */}
+      {assignment && (
+        <article className="glass personal-card">
+          <p className="eyebrow">{isRoundOver(bundle?.match?.status) ? "שיחקת במחזור הזה" : "היום אני משחק"}</p>
+          <AvatarJersey player={player} color={assignment.team.color_hex} large />
+          {/* Pitch and team colour read as one fact — where you play and in
+              which shirt — so they share a line, separated by a swatch. */}
+          <h2 className="assignment-line">
+            <span>{assignment.pitch.label}</span>
+            <span className="assignment-sep" aria-hidden="true">·</span>
+            <span
+              className="assignment-swatch"
+              style={{ background: assignment.team.color_hex }}
+              aria-hidden="true"
+            />
+            {/* Not tinted by the team colour: on this dark card a black team
+                rendered at 1.03 contrast (invisible) and white/yellow at 1.66.
+                The swatch carries the colour; the text just has to be read. */}
+            <span className="assignment-team">{assignment.team.color_name}</span>
+          </h2>
+          <div className="mates">
+            {assignment.team.players.filter((mate) => mate.id !== player.id).slice(0, 4).map((mate) => (
+              <AvatarJersey
+                key={mate.id}
+                player={mate}
+                color={assignment.team.color_hex}
+                onClick={statsEnabled ? () => setStatsPlayer(mate) : undefined}
               />
-              {/* Not tinted by the team colour: on this dark card a black team
-                  rendered at 1.03 contrast (invisible) and white/yellow at 1.66.
-                  The swatch carries the colour; the text just has to be read. */}
-              <span className="assignment-team">{assignment.team.color_name}</span>
-            </h2>
-            <div className="mates">
-              {assignment.team.players.filter((mate) => mate.id !== player.id).slice(0, 4).map((mate) => (
-                <AvatarJersey
-                  key={mate.id}
-                  player={mate}
-                  color={assignment.team.color_hex}
-                  onClick={statsEnabled ? () => setStatsPlayer(mate) : undefined}
-                />
-              ))}
-            </div>
-          </>
-        ) : (
-          // No lineup yet: say where the round stands instead of an empty card.
-          <>
-            <p className="eyebrow">המחזור עכשיו</p>
-            <p className="muted">{ROUND_CAPTIONS[bundle?.match?.status] || ROUND_CAPTIONS.draft}</p>
-          </>
-        )}
-        {statsPlayer && <PlayerStatsModal player={statsPlayer} currentUser={player} onClose={() => setStatsPlayer(null)} />}
-      </article>
+            ))}
+          </div>
+          {statsPlayer && <PlayerStatsModal player={statsPlayer} currentUser={player} onClose={() => setStatsPlayer(null)} />}
+        </article>
+      )}
 
       <RecentMatch bundle={bundle} player={player} />
       {subscription && (
