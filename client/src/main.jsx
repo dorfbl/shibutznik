@@ -8624,7 +8624,8 @@ function shirtFor(hex) {
   return best;
 }
 
-// A player in their team's shirt: the photo sits in the collar as the head.
+// A player wearing their team's shirt: the headshot is cut to an oval around
+// the head and laid over the shirt with the chin in the V of the collar.
 function ShirtAvatar({ player, color }) {
   return (
     <span className="shirt-avatar" aria-hidden="true">

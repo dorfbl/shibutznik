@@ -918,20 +918,24 @@ main { display: block; }
 .personal-card p { color: var(--ink-3); font-size: .88rem; }
 .mates { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
 
-/* ---- Shirt avatar: the player's photo as the head of their team's shirt.
-   --w sets the shirt width; everything else scales from it. ---- */
+/* ---- Shirt avatar: the player wearing their team's shirt. --w is the shirt
+   width and everything scales from it. Proportions follow a headshot (head
+   about half the photo's width, chin about 78% down): the photo is 68% of the
+   shirt width, so the head is about a third of the shoulders, and the shirt
+   starts where that puts the chin in the V of the collar (the V's trim is
+   ~14% down the shirt image). ---- */
 .shirt-avatar {
   --w: 64px;
   position: relative;
   display: block;
   flex: none;
   width: var(--w);
-  height: calc(var(--w) * 1.56);
+  height: calc(var(--w) * 1.6);
 }
 .shirt-avatar-shirt {
   position: absolute;
   inset-inline: 0;
-  top: calc(var(--w) * .34);
+  top: calc(var(--w) * .38);
   width: 100%;
   height: auto;
   filter: drop-shadow(0 3px 5px rgba(0,0,0,.28));
@@ -941,14 +945,14 @@ main { display: block; }
   position: absolute;
   top: 0;
   left: 50%;
-  width: calc(var(--w) * .5);
-  height: calc(var(--w) * .5);
+  width: calc(var(--w) * .68);
+  height: calc(var(--w) * .68);
   transform: translateX(-50%);
-  border-radius: 50%;
   object-fit: cover;
-  background: var(--surface-3);
-  border: 2px solid #fff;
-  box-shadow: 0 2px 6px rgba(0,0,0,.3);
+  /* The head only, with a soft edge: the photo's background and its own
+     shirt fall away, and the chin fades into the collar. */
+  -webkit-mask-image: radial-gradient(ellipse 27% 40% at 50% 46%, #000 76%, transparent 100%);
+  mask-image: radial-gradient(ellipse 27% 40% at 50% 46%, #000 76%, transparent 100%);
   pointer-events: none;
 }
 
@@ -986,7 +990,6 @@ button.jersey-avatar:active { transform: scale(.96); }
 }
 .jersey-avatar.large { width: 96px; }
 .jersey-avatar.large .shirt-avatar { --w: 104px; }
-.jersey-avatar.large .shirt-avatar-face { border-width: 3px; }
 .jersey-avatar.large > span:not(.shirt-avatar) { font-size: .9rem; font-weight: 700; color: var(--ink); }
 
 .avatar {
@@ -4697,8 +4700,10 @@ button.pitch-field-title:disabled { opacity: 1; }
   background: color-mix(in srgb, var(--team-ink) 18%, transparent);
 }
 /* You: an orange ring around your own token */
-.formation-player.me > img,
-.formation-player.me .shirt-avatar-face { border-color: #fff; box-shadow: 0 0 0 3px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
+.formation-player.me > img { border-color: #fff; box-shadow: 0 0 0 3px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
+/* On a shirt avatar the glow traces the player (the photo is masked, so a
+   ring around it would be cut off). */
+.formation-player.me .shirt-avatar { filter: drop-shadow(0 0 2px var(--acc)) drop-shadow(0 0 2px var(--acc)); }
 .formation-player.me > span:not(.shirt-avatar) { color: #fff; text-decoration: underline; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 /* Keep names clear of the centre circle that straddles each halfway line */
 .pitch-field .formation { padding: 20px 4px 34px; }
