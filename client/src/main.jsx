@@ -8585,7 +8585,8 @@ function AuditLog({ rows }) {
 }
 
 // Team shirts, cut from design/shirt-mock.png into client/public/shirts/
-// (orange is the yellow shirt recoloured; the mock has none). Each shirt is
+// with the neck opening cleared (orange is the yellow shirt recoloured; the
+// mock has none). Each shirt is
 // anchored on the TEAM_COLORS hex it stands for, so a stock team colour maps
 // exactly and a custom one gets the nearest shirt.
 const SHIRTS = [
@@ -8624,13 +8625,16 @@ function shirtFor(hex) {
   return best;
 }
 
-// A player wearing their team's shirt: the headshot is cut to an oval around
-// the head and laid over the shirt with the chin in the V of the collar.
+// A player wearing their team's shirt: their photo as a portrait card, with
+// the team shirt laid over the photo's own clothes. The shirt is scaled so its
+// shoulders meet the photo's and its collar sits at the neckline; the neck
+// opening and back collar are cut out of the shirt images, so the neck shows
+// through the V.
 function ShirtAvatar({ player, color }) {
   return (
     <span className="shirt-avatar" aria-hidden="true">
+      {player?.avatar_url && <img className="shirt-avatar-face" src={player.avatar_url} alt="" draggable={false} />}
       <img className="shirt-avatar-shirt" src={`/shirts/${shirtFor(color)}.webp`} alt="" draggable={false} />
-      <img className="shirt-avatar-face" src={player?.avatar_url} alt="" draggable={false} />
     </span>
   );
 }

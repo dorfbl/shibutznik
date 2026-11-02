@@ -918,41 +918,38 @@ main { display: block; }
 .personal-card p { color: var(--ink-3); font-size: .88rem; }
 .mates { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
 
-/* ---- Shirt avatar: the player wearing their team's shirt. --w is the shirt
-   width and everything scales from it. Proportions follow a headshot (head
-   about half the photo's width, chin about 78% down): the photo is 68% of the
-   shirt width, so the head is about a third of the shoulders, and the shirt
-   starts where that puts the chin in the V of the collar (the V's trim is
-   ~14% down the shirt image). ---- */
+/* ---- Shirt avatar: a portrait card of the player in their team's shirt.
+   --w is the card size. The shirt is 160% of the card wide with its top at
+   69%, which puts its collar at a headshot's neckline and its shoulders over
+   the photo's own; the card crops the rest. ---- */
 .shirt-avatar {
-  --w: 64px;
+  --w: 60px;
   position: relative;
   display: block;
   flex: none;
   width: var(--w);
-  height: calc(var(--w) * 1.6);
-}
-.shirt-avatar-shirt {
-  position: absolute;
-  inset-inline: 0;
-  top: calc(var(--w) * .38);
-  width: 100%;
-  height: auto;
-  filter: drop-shadow(0 3px 5px rgba(0,0,0,.28));
-  pointer-events: none;
+  height: var(--w);
+  border-radius: 24%;
+  overflow: hidden;
+  background: var(--surface-3);
+  box-shadow: 0 2px 8px rgba(0,0,0,.3);
 }
 .shirt-avatar-face {
   position: absolute;
-  top: 0;
-  left: 50%;
-  width: calc(var(--w) * .68);
-  height: calc(var(--w) * .68);
-  transform: translateX(-50%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  /* The head only, with a soft edge: the photo's background and its own
-     shirt fall away, and the chin fades into the collar. */
-  -webkit-mask-image: radial-gradient(ellipse 27% 40% at 50% 46%, #000 76%, transparent 100%);
-  mask-image: radial-gradient(ellipse 27% 40% at 50% 46%, #000 76%, transparent 100%);
+  pointer-events: none;
+}
+.shirt-avatar-shirt {
+  position: absolute;
+  top: 69%;
+  left: 50%;
+  width: 160%;
+  max-width: none;
+  height: auto;
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
@@ -988,7 +985,7 @@ button.jersey-avatar:active { transform: scale(.96); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.jersey-avatar.large { width: 96px; }
+.jersey-avatar.large { width: 112px; }
 .jersey-avatar.large .shirt-avatar { --w: 104px; }
 .jersey-avatar.large > span:not(.shirt-avatar) { font-size: .9rem; font-weight: 700; color: var(--ink); }
 
@@ -1140,7 +1137,7 @@ button.formation-player:active { transform: scale(.96); }
   box-shadow: 0 2px 8px rgba(0,0,0,.35);
   flex: none;
 }
-.formation-player .shirt-avatar { --w: 60px; }
+.formation-player .shirt-avatar { --w: 56px; }
 .formation-player > span:not(.shirt-avatar) {
   max-width: 100%;
   color: #fff;
@@ -4012,7 +4009,7 @@ html, body { max-width: 100%; overflow-x: hidden; touch-action: manipulation; }
   .formation-row { gap: 18px; }
   .formation-player { width: 68px; }
   .formation-player > img { width: 46px; height: 46px; }
-  .formation-player .shirt-avatar { --w: 52px; }
+  .formation-player .shirt-avatar { --w: 48px; }
 
   /* Admin builder: lanes sit side by side like lanes on the pitch instead of
      stacking full width — stacking each team's whole roster one under
@@ -4703,7 +4700,7 @@ button.pitch-field-title:disabled { opacity: 1; }
 .formation-player.me > img { border-color: #fff; box-shadow: 0 0 0 3px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
 /* On a shirt avatar the glow traces the player (the photo is masked, so a
    ring around it would be cut off). */
-.formation-player.me .shirt-avatar { filter: drop-shadow(0 0 2px var(--acc)) drop-shadow(0 0 2px var(--acc)); }
+.formation-player.me .shirt-avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
 .formation-player.me > span:not(.shirt-avatar) { color: #fff; text-decoration: underline; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 /* Keep names clear of the centre circle that straddles each halfway line */
 .pitch-field .formation { padding: 20px 4px 34px; }
