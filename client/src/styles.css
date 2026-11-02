@@ -918,7 +918,41 @@ main { display: block; }
 .personal-card p { color: var(--ink-3); font-size: .88rem; }
 .mates { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
 
-/* ---- Jersey avatar: photo + colored team ring ---- */
+/* ---- Shirt avatar: the player's photo as the head of their team's shirt.
+   --w sets the shirt width; everything else scales from it. ---- */
+.shirt-avatar {
+  --w: 64px;
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--w);
+  height: calc(var(--w) * 1.56);
+}
+.shirt-avatar-shirt {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--w) * .34);
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 3px 5px rgba(0,0,0,.28));
+  pointer-events: none;
+}
+.shirt-avatar-face {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: calc(var(--w) * .5);
+  height: calc(var(--w) * .5);
+  transform: translateX(-50%);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-3);
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0,0,0,.3);
+  pointer-events: none;
+}
+
+/* ---- Jersey avatar: shirt avatar + first name ---- */
 /* Sometimes a plain div, sometimes a real <button> (tap for stats) — reset
    the button chrome either way so both look identical. */
 .jersey-avatar {
@@ -939,16 +973,7 @@ button.jersey-avatar {
 }
 button.jersey-avatar:hover { transform: translateY(-2px); }
 button.jersey-avatar:active { transform: scale(.96); }
-.jersey-avatar img {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--surface-3);
-  border: 3px solid var(--team, var(--acc));
-  box-shadow: 0 2px 6px rgba(0,0,0,.25);
-}
-.jersey-avatar span {
+.jersey-avatar > span:not(.shirt-avatar) {
   font-size: .74rem;
   font-weight: 600;
   color: var(--ink-2);
@@ -960,8 +985,9 @@ button.jersey-avatar:active { transform: scale(.96); }
   white-space: nowrap;
 }
 .jersey-avatar.large { width: 96px; }
-.jersey-avatar.large img { width: 76px; height: 76px; border-width: 4px; }
-.jersey-avatar.large span { font-size: .9rem; font-weight: 700; color: var(--ink); }
+.jersey-avatar.large .shirt-avatar { --w: 104px; }
+.jersey-avatar.large .shirt-avatar-face { border-width: 3px; }
+.jersey-avatar.large > span:not(.shirt-avatar) { font-size: .9rem; font-weight: 700; color: var(--ink); }
 
 .avatar {
   width: 46px;
@@ -1101,7 +1127,7 @@ button.formation-player:hover:not(:disabled) {
   transform: translateY(-2px);
 }
 button.formation-player:active { transform: scale(.96); }
-.formation-player img {
+.formation-player > img {
   width: 54px;
   height: 54px;
   border-radius: 50%;
@@ -1111,7 +1137,8 @@ button.formation-player:active { transform: scale(.96); }
   box-shadow: 0 2px 8px rgba(0,0,0,.35);
   flex: none;
 }
-.formation-player span {
+.formation-player .shirt-avatar { --w: 60px; }
+.formation-player > span:not(.shirt-avatar) {
   max-width: 100%;
   color: #fff;
   font-size: .74rem;
@@ -3981,7 +4008,8 @@ html, body { max-width: 100%; overflow-x: hidden; touch-action: manipulation; }
   .pitch-field { padding: 16px 6px; }
   .formation-row { gap: 18px; }
   .formation-player { width: 68px; }
-  .formation-player img { width: 46px; height: 46px; }
+  .formation-player > img { width: 46px; height: 46px; }
+  .formation-player .shirt-avatar { --w: 52px; }
 
   /* Admin builder: lanes sit side by side like lanes on the pitch instead of
      stacking full width — stacking each team's whole roster one under
@@ -4669,8 +4697,9 @@ button.pitch-field-title:disabled { opacity: 1; }
   background: color-mix(in srgb, var(--team-ink) 18%, transparent);
 }
 /* You: an orange ring around your own token */
-.formation-player.me img { border-color: #fff; box-shadow: 0 0 0 3px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
-.formation-player.me span { color: #fff; text-decoration: underline; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.formation-player.me > img,
+.formation-player.me .shirt-avatar-face { border-color: #fff; box-shadow: 0 0 0 3px var(--acc), 0 2px 8px rgba(0,0,0,.35); }
+.formation-player.me > span:not(.shirt-avatar) { color: #fff; text-decoration: underline; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 /* Keep names clear of the centre circle that straddles each halfway line */
 .pitch-field .formation { padding: 20px 4px 34px; }
 .pitch-field .formation + .formation { padding-top: 38px; }
