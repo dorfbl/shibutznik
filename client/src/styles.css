@@ -2596,6 +2596,7 @@ button.formation-player { cursor: grab; }
 }
 .goal-event-row select { flex: 1 1 160px; min-width: 0; }
 .goal-event-row .own-goal-field { flex: 0 0 auto; }
+.goal-event-row .own-goal-credit { flex: 1 1 160px; min-width: 0; font-weight: 600; color: var(--ink-2); }
 .stack.goal-events { gap: 14px; }
 
 /* ==========================================================================

@@ -125,6 +125,22 @@ function useIsDesktop(minWidthPx = 860) {
 const backButtonStack = [];
 let backButtonListenerAttached = false;
 let suppressNextPopstate = 0;
+// Overlays that opened while one of our own history.back() calls was still in
+// flight. history.back() is async and its target is fixed when it is called,
+// so pushing right away (e.g. the fixture-status sheet closing and its confirm
+// dialog opening in the same click) lets that back skip past the new entry —
+// and the confirm's own back on close then leaves the app. They push once the
+// pending back has landed instead.
+const pendingOverlayPushes = [];
+
+function pushOverlayEntry(entry) {
+  if (suppressNextPopstate > 0) {
+    pendingOverlayPushes.push(entry);
+    return;
+  }
+  window.history.pushState({ overlay: true }, "");
+  entry.pushed = true;
+}
 
 function ensureBackButtonListener() {
   if (backButtonListenerAttached) return;
@@ -135,6 +151,9 @@ function ensureBackButtonListener() {
     // real back-press, so it shouldn't close whatever's now on top.
     if (suppressNextPopstate > 0) {
       suppressNextPopstate -= 1;
+      if (suppressNextPopstate === 0) {
+        for (const entry of pendingOverlayPushes.splice(0)) pushOverlayEntry(entry);
+      }
       return;
     }
     const closeTop = backButtonStack[backButtonStack.length - 1];
@@ -155,7 +174,8 @@ function useBackButtonClose(onClose) {
 
   useEffect(() => {
     ensureBackButtonListener();
-    window.history.pushState({ overlay: true }, "");
+    const entry = { pushed: false };
+    pushOverlayEntry(entry);
     const closer = () => {
       closedByBackRef.current = true;
       onCloseRef.current();
@@ -164,6 +184,12 @@ function useBackButtonClose(onClose) {
     return () => {
       const index = backButtonStack.lastIndexOf(closer);
       if (index !== -1) backButtonStack.splice(index, 1);
+      if (!entry.pushed) {
+        // Closed before its entry was ever pushed: nothing to unwind.
+        const pending = pendingOverlayPushes.indexOf(entry);
+        if (pending !== -1) pendingOverlayPushes.splice(pending, 1);
+        return;
+      }
       if (!closedByBackRef.current) {
         suppressNextPopstate += 1;
         window.history.back();
@@ -1831,7 +1857,7 @@ function ProfileStats({ player, reload, setToast, organizations, activeOrgId, on
 }
 
 function RecentMatch({ bundle, player }) {
-  const goals = bundle?.goals?.filter((goal) => goal.scorer_id === player?.id).length || 0;
+  const goals = bundle?.goals?.filter((goal) => !goal.own_goal && goal.scorer_id === player?.id).length || 0;
   const assists = bundle?.goals?.filter((goal) => goal.assist_id === player?.id).length || 0;
   // Before stats are published this was a row of zeros — show nothing instead.
   if (!statsVisible(bundle?.match?.status)) return null;
@@ -8060,17 +8086,22 @@ function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collaps
 function AddGoalForm({ pitchId, game, teamA, teamB, mutate }) {
   const [scorerId, setScorerId] = useState("");
   const [ownGoal, setOwnGoal] = useState(false);
+  // Own goal: only the team it counts for is recorded, never who scored it.
+  const [creditTeamId, setCreditTeamId] = useState("");
   const [assistId, setAssistId] = useState("");
   const [busy, setBusy] = useState(false);
 
   const scorerTeam = [teamA, teamB].find((team) => team.players.some((mate) => mate.id === scorerId));
   const assistOptions = scorerTeam ? scorerTeam.players.filter((mate) => mate.id !== scorerId) : [];
+  const ready = ownGoal ? Boolean(creditTeamId) : Boolean(scorerId);
 
   async function submit() {
-    if (!scorerId) return;
+    if (!ready) return;
     setBusy(true);
     const result = await mutate(`/api/pitches/${pitchId}/games/${game.id}/goals`, {
-      body: { scorerId, ownGoal, assistId: ownGoal ? null : (assistId || null) }
+      body: ownGoal
+        ? { ownGoal: true, teamId: creditTeamId }
+        : { scorerId, ownGoal: false, assistId: assistId || null }
     });
     setBusy(false);
     if (result) {
@@ -8078,21 +8109,30 @@ function AddGoalForm({ pitchId, game, teamA, teamB, mutate }) {
       // the whole point, so don't make the player reopen this every time.
       setScorerId("");
       setOwnGoal(false);
+      setCreditTeamId("");
       setAssistId("");
     }
   }
 
   return (
     <div className="add-goal-form">
-      <select aria-label="כובש" className="add-goal-scorer" value={scorerId} onChange={(event) => { setScorerId(event.target.value); setAssistId(""); }}>
-        <option value="">כובש</option>
-        <optgroup label={teamA.color_name}>
-          {teamA.players.map((mate) => <option value={mate.id} key={mate.id}>{mate.full_name}</option>)}
-        </optgroup>
-        <optgroup label={teamB.color_name}>
-          {teamB.players.map((mate) => <option value={mate.id} key={mate.id}>{mate.full_name}</option>)}
-        </optgroup>
-      </select>
+      {ownGoal ? (
+        <select aria-label="שער עצמי לטובת" className="add-goal-scorer" value={creditTeamId} onChange={(event) => setCreditTeamId(event.target.value)}>
+          <option value="">לטובת קבוצה</option>
+          <option value={teamA.id}>{teamA.color_name}</option>
+          <option value={teamB.id}>{teamB.color_name}</option>
+        </select>
+      ) : (
+        <select aria-label="כובש" className="add-goal-scorer" value={scorerId} onChange={(event) => { setScorerId(event.target.value); setAssistId(""); }}>
+          <option value="">כובש</option>
+          <optgroup label={teamA.color_name}>
+            {teamA.players.map((mate) => <option value={mate.id} key={mate.id}>{mate.full_name}</option>)}
+          </optgroup>
+          <optgroup label={teamB.color_name}>
+            {teamB.players.map((mate) => <option value={mate.id} key={mate.id}>{mate.full_name}</option>)}
+          </optgroup>
+        </select>
+      )}
       {!ownGoal && (
         <select aria-label="בישול" className="add-goal-assist" value={assistId} onChange={(event) => setAssistId(event.target.value)} disabled={!scorerId}>
           <option value="">בלי בישול</option>
@@ -8100,10 +8140,10 @@ function AddGoalForm({ pitchId, game, teamA, teamB, mutate }) {
         </select>
       )}
       <label className="checkbox-field own-goal-field" title="שער עצמי">
-        <input type="checkbox" checked={ownGoal} onChange={(event) => { setOwnGoal(event.target.checked); setAssistId(""); }} />
+        <input type="checkbox" checked={ownGoal} onChange={(event) => { setOwnGoal(event.target.checked); setScorerId(""); setCreditTeamId(""); setAssistId(""); }} />
         עצמי
       </label>
-      <button type="button" className="primary icon-button" aria-label="הוסף שער" disabled={!scorerId || busy} onClick={submit}>
+      <button type="button" className="primary icon-button" aria-label="הוסף שער" disabled={!ready || busy} onClick={submit}>
         <Plus size={16} />
       </button>
     </div>
@@ -8290,17 +8330,18 @@ function AdminAddGoalForm({ game, teamA, teamB, mutate }) {
   const [busy, setBusy] = useState(false);
 
   const creditTeam = teamId === teamA.id ? teamA : teamB;
-  const otherTeam = teamId === teamA.id ? teamB : teamA;
-  // An own goal is scored by a player on the OTHER roster, credited to this one.
-  const scorerOptions = ownGoal ? otherTeam.players : creditTeam.players;
   const assistOptions = creditTeam.players.filter((player) => player.id !== scorerId);
+  // An own goal records only the team it counts for (the team picker), no scorer.
+  const ready = ownGoal || Boolean(scorerId);
 
   async function submit() {
-    if (!scorerId) return;
+    if (!ready) return;
     setBusy(true);
     const result = await mutate(`/api/admin/games/${game.id}/goals`, {
       method: "POST",
-      body: { scorerId, teamId, ownGoal, assistId: ownGoal ? null : (assistId || null) },
+      body: ownGoal
+        ? { teamId, ownGoal: true }
+        : { scorerId, teamId, ownGoal: false, assistId: assistId || null },
       silent: true
     });
     setBusy(false);
@@ -8317,10 +8358,12 @@ function AdminAddGoalForm({ game, teamA, teamB, mutate }) {
         <option value={teamA.id}>{teamA.color_name}</option>
         <option value={teamB.id}>{teamB.color_name}</option>
       </select>
-      <select aria-label="כובש" className="add-goal-scorer" value={scorerId} onChange={(event) => { setScorerId(event.target.value); setAssistId(""); }}>
-        <option value="">כובש</option>
-        {scorerOptions.map((player) => <option value={player.id} key={player.id}>{player.full_name}</option>)}
-      </select>
+      {!ownGoal && (
+        <select aria-label="כובש" className="add-goal-scorer" value={scorerId} onChange={(event) => { setScorerId(event.target.value); setAssistId(""); }}>
+          <option value="">כובש</option>
+          {creditTeam.players.map((player) => <option value={player.id} key={player.id}>{player.full_name}</option>)}
+        </select>
+      )}
       {!ownGoal && (
         <select aria-label="בישול" className="add-goal-assist" value={assistId} onChange={(event) => setAssistId(event.target.value)} disabled={!scorerId}>
           <option value="">בלי בישול</option>
@@ -8328,10 +8371,10 @@ function AdminAddGoalForm({ game, teamA, teamB, mutate }) {
         </select>
       )}
       <label className="checkbox-field own-goal-field" title="שער עצמי">
-        <input type="checkbox" checked={ownGoal} onChange={(event) => { setOwnGoal(event.target.checked); setAssistId(""); }} />
+        <input type="checkbox" checked={ownGoal} onChange={(event) => { setOwnGoal(event.target.checked); setScorerId(""); setAssistId(""); }} />
         עצמי
       </label>
-      <button type="button" className="primary icon-button" aria-label="הוסף שער" disabled={!scorerId || busy} onClick={submit}>
+      <button type="button" className="primary icon-button" aria-label="הוסף שער" disabled={!ready || busy} onClick={submit}>
         <Plus size={16} />
       </button>
     </div>
@@ -8376,7 +8419,8 @@ function ResultForm({ pitch, mutate }) {
     setEvents((current) => current.map((event, eventIndex) => {
       if (eventIndex !== index) return event;
       const next = { ...event, ...changes };
-      // Own goals are credited to the other roster and never have an assist.
+      // An own goal stays in the row's team (the side it counts for) and
+      // records no scorer or assist.
       if ("ownGoal" in changes) {
         next.scorerId = "";
         next.assistId = "";
@@ -8422,17 +8466,19 @@ function ResultForm({ pitch, mutate }) {
           const rows = events.map((event, index) => ({ event, index })).filter(({ event }) => event.teamId === team.id);
           if (!rows.length) return null;
           const teamPlayers = playersByTeam.get(team.id) || [];
-          const otherTeamId = team.id === teamAId ? teamBId : teamAId;
-          const otherPlayers = playersByTeam.get(otherTeamId) || [];
           return (
             <div className="goal-team-group" key={team.id}>
               <span className="goal-team-label">{team.color_name}</span>
               {rows.map(({ event, index }) => (
                 <div className="goal-event-row" key={index}>
-                  <select aria-label="כובש" value={event.scorerId} onChange={(ev) => updateEvent(index, { scorerId: ev.target.value })}>
-                    <option value="">בחר כובש</option>
-                    {(event.ownGoal ? otherPlayers : teamPlayers).map((player) => <option value={player.id} key={player.id}>{player.full_name}</option>)}
-                  </select>
+                  {event.ownGoal ? (
+                    <span className="own-goal-credit">שער עצמי לטובת {team.color_name}</span>
+                  ) : (
+                    <select aria-label="כובש" value={event.scorerId} onChange={(ev) => updateEvent(index, { scorerId: ev.target.value })}>
+                      <option value="">בחר כובש</option>
+                      {teamPlayers.map((player) => <option value={player.id} key={player.id}>{player.full_name}</option>)}
+                    </select>
+                  )}
                   {!event.ownGoal && (
                     <select aria-label="בישול" value={event.assistId} onChange={(ev) => updateEvent(index, { assistId: ev.target.value })}>
                       <option value="">בלי בישול</option>
@@ -8459,7 +8505,7 @@ function ResultForm({ pitch, mutate }) {
           teamAGoals,
           teamBGoals,
           endedBy,
-          events: events.filter((event) => event.scorerId)
+          events: events.filter((event) => event.ownGoal || event.scorerId)
         },
         success: "המשחק נוסף",
         after: async () => {

@@ -181,12 +181,14 @@ CREATE TABLE goal_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   game_id UUID NOT NULL REFERENCES game_results(id) ON DELETE CASCADE,
-  scorer_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  -- NULL only for an own goal: those record just the team they count for.
+  scorer_id UUID REFERENCES players(id) ON DELETE CASCADE,
   assist_id UUID REFERENCES players(id) ON DELETE SET NULL,
   team_id UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  -- team_id is who the goal is CREDITED to, which differs from the scorer's
-  -- own roster exactly when this is true.
-  own_goal BOOLEAN NOT NULL DEFAULT false
+  -- team_id is who the goal is CREDITED to (for an own goal, the side that
+  -- benefits from it).
+  own_goal BOOLEAN NOT NULL DEFAULT false,
+  CONSTRAINT goal_events_scorer_unless_own_goal CHECK (own_goal OR scorer_id IS NOT NULL)
 );
 
 CREATE TABLE match_standouts (

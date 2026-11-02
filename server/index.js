@@ -369,7 +369,7 @@ async function getMatchBundle(matchId, includeRatings = false, orgId = null) {
     query(
       `SELECT ge.*, scorer.full_name AS scorer_name, assist.full_name AS assist_name
        FROM goal_events ge
-       JOIN players scorer ON scorer.id = ge.scorer_id
+       LEFT JOIN players scorer ON scorer.id = ge.scorer_id
        LEFT JOIN players assist ON assist.id = ge.assist_id
        WHERE ge.game_id IN (
          SELECT gr.id FROM game_results gr
@@ -2549,11 +2549,12 @@ app.post("/api/admin/pitches/:pitchId/games", asyncRoute(async (req, res) => {
       [orgId, pitchId, teamAId, teamBId, Number(teamAGoals || 0), Number(teamBGoals || 0), endedBy || "time", orderRows[0].next_order]
     );
     for (const event of events || []) {
-      if (!event.scorerId || !event.teamId) continue;
+      // An own goal needs only the team it counts for; any other goal a scorer.
+      if (!event.teamId || (!event.ownGoal && !event.scorerId)) continue;
       await client.query(
         `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
          VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6)`,
-        [orgId, rows[0].id, event.scorerId, event.assistId || "", event.teamId, Boolean(event.ownGoal)]
+        [orgId, rows[0].id, event.ownGoal ? null : event.scorerId, event.ownGoal ? "" : (event.assistId || ""), event.teamId, Boolean(event.ownGoal)]
       );
     }
     return rows[0];
@@ -2632,7 +2633,8 @@ app.post("/api/admin/games/:gameId/goals", asyncRoute(async (req, res) => {
   const orgId = req.user.org_id;
   const { rows: gameRows } = await query("SELECT pitch_id FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
   if (!gameRows[0]) return res.status(404).json({ error: "משחק לא נמצא" });
-  if (!scorerId || !teamId) return res.status(400).json({ error: "יש לבחור כובש וקבוצה" });
+  if (!teamId) return res.status(400).json({ error: "יש לבחור קבוצה" });
+  if (!ownGoal && !scorerId) return res.status(400).json({ error: "יש לבחור כובש" });
   if (!ownGoal && assistId && assistId === scorerId) {
     return res.status(400).json({ error: "כובש לא יכול לבשל לעצמו" });
   }
@@ -2640,7 +2642,7 @@ app.post("/api/admin/games/:gameId/goals", asyncRoute(async (req, res) => {
     `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [orgId, gameId, scorerId, ownGoal ? null : (assistId || null), teamId, Boolean(ownGoal)]
+    [orgId, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), teamId, Boolean(ownGoal)]
   );
   const matchId = await matchIdForPitch(gameRows[0].pitch_id);
   await query(
@@ -3200,7 +3202,7 @@ app.get("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
     query(
       `SELECT ge.*, scorer.full_name AS scorer_name, assist.full_name AS assist_name
        FROM goal_events ge
-       JOIN players scorer ON scorer.id = ge.scorer_id
+       LEFT JOIN players scorer ON scorer.id = ge.scorer_id
        LEFT JOIN players assist ON assist.id = ge.assist_id
        WHERE ge.game_id IN (SELECT id FROM game_results WHERE pitch_id = $1)`,
       [pitchId]
@@ -3262,35 +3264,43 @@ app.delete("/api/pitches/:pitchId/games/:gameId", asyncRoute(async (req, res) =>
 
 app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res) => {
   const { pitchId, gameId } = req.params;
-  const { scorerId, assistId, ownGoal } = req.body;
+  const { scorerId, assistId, ownGoal, teamId } = req.body;
   const user = await currentUser(req);
   if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
   const pitch = await pitchForResultEntry(pitchId, user);
   if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
   if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
-  if (!scorerId) return res.status(400).json({ error: "יש לבחור כובש" });
+  // An own goal names only the team it counts for (teamId), no scorer.
+  if (ownGoal ? !teamId : !scorerId) {
+    return res.status(400).json({ error: ownGoal ? "יש לבחור קבוצה" : "יש לבחור כובש" });
+  }
   if (!ownGoal && assistId && assistId === scorerId) {
     return res.status(400).json({ error: "כובש לא יכול לבשל לעצמו" });
   }
   const { rows: gameRows } = await query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2", [gameId, pitchId]);
   const game = gameRows[0];
   if (!game) return res.status(404).json({ error: "משחק לא נמצא" });
-  // Which team the scorer is actually on, so an own goal credits the other side.
-  const { rows: scorerTeamRows } = await query(
-    "SELECT team_id FROM team_players WHERE player_id = $1 AND team_id = ANY($2::uuid[])",
-    [scorerId, [game.team_a_id, game.team_b_id]]
-  );
-  const scorerTeamId = scorerTeamRows[0]?.team_id;
-  if (!scorerTeamId) return res.status(400).json({ error: "הכובש חייב להיות באחת משתי הקבוצות" });
-  const creditedTeamId = ownGoal
-    ? (scorerTeamId === game.team_a_id ? game.team_b_id : game.team_a_id)
-    : scorerTeamId;
+  let creditedTeamId;
+  if (ownGoal) {
+    if (teamId !== game.team_a_id && teamId !== game.team_b_id) {
+      return res.status(400).json({ error: "הקבוצה חייבת להיות אחת משתי הקבוצות במשחק" });
+    }
+    creditedTeamId = teamId;
+  } else {
+    // The scorer's own team gets the goal.
+    const { rows: scorerTeamRows } = await query(
+      "SELECT team_id FROM team_players WHERE player_id = $1 AND team_id = ANY($2::uuid[])",
+      [scorerId, [game.team_a_id, game.team_b_id]]
+    );
+    creditedTeamId = scorerTeamRows[0]?.team_id;
+    if (!creditedTeamId) return res.status(400).json({ error: "הכובש חייב להיות באחת משתי הקבוצות" });
+  }
   const { goal, updatedGame } = await withClient(async (client) => {
     const { rows: goalRows } = await client.query(
       `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [user.org_id, gameId, scorerId, ownGoal ? null : (assistId || null), creditedTeamId, Boolean(ownGoal)]
+      [user.org_id, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), creditedTeamId, Boolean(ownGoal)]
     );
     const updated = await recomputeGameScore(client, gameId);
     return { goal: goalRows[0], updatedGame: updated };
@@ -3329,7 +3339,7 @@ app.get("/api/players/:playerId/stats", asyncRoute(async (req, res) => {
   }
   const [player, goals, assists, appearances, history] = await Promise.all([
     query(`SELECT ${playerFields} FROM players WHERE id = $1 AND org_id = $2`, [playerId, orgId]),
-    query("SELECT COUNT(*)::int AS count FROM goal_events WHERE scorer_id = $1 AND org_id = $2", [playerId, orgId]),
+    query("SELECT COUNT(*)::int AS count FROM goal_events WHERE scorer_id = $1 AND org_id = $2 AND NOT own_goal", [playerId, orgId]),
     query("SELECT COUNT(*)::int AS count FROM goal_events WHERE assist_id = $1 AND org_id = $2", [playerId, orgId]),
     query("SELECT COUNT(*)::int AS count FROM team_players WHERE player_id = $1 AND org_id = $2", [playerId, orgId]),
     query(
