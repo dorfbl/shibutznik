@@ -2375,7 +2375,7 @@ function TeamFormation({ team, myPlayerId, onSelectPlayer }) {
             const isMe = player.id === myPlayerId;
             const body = (
               <>
-                <ShirtAvatar player={player} color={team.color_hex} />
+                <img src={player.avatar_url} alt="" />
                 <span>{player.full_name}</span>
               </>
             );
@@ -8584,61 +8584,9 @@ function AuditLog({ rows }) {
   );
 }
 
-// Team shirts, cut from design/shirt-mock.png into client/public/shirts/
-// with the neck opening cleared (orange is the yellow shirt recoloured; the
-// mock has none). Each shirt is
-// anchored on the TEAM_COLORS hex it stands for, so a stock team colour maps
-// exactly and a custom one gets the nearest shirt.
-const SHIRTS = [
-  ["white", "#f8fafc"],
-  ["black", "#111827"],
-  ["green", "#22c55e"],
-  ["blue", "#3b82f6"],
-  ["yellow", "#facc15"],
-  ["orange", "#f97316"],
-  ["purple", "#8b5cf6"],
-  ["red", "#ef4444"],
-  ["grey", "#94a3b8"],
-  ["pink", "#ec4899"],
-  ["sky", "#7dd3fc"]
-];
-
-function hexRgb(hex) {
-  let value = String(hex || "").replace("#", "");
-  if (value.length === 3) value = [...value].map((c) => c + c).join("");
-  if (!/^[0-9a-f]{6}$/i.test(value)) return null;
-  return [0, 2, 4].map((i) => parseInt(value.slice(i, i + 2), 16));
-}
-
-function shirtFor(hex) {
-  const rgb = hexRgb(hex);
-  if (!rgb) return "white";
-  let best = SHIRTS[0][0];
-  let bestDistance = Infinity;
-  for (const [key, anchor] of SHIRTS) {
-    const [r, g, b] = hexRgb(anchor);
-    // "Redmean" weighting: closer to how far apart colours look than plain RGB.
-    const mean = (rgb[0] + r) / 2;
-    const distance = (2 + mean / 256) * (rgb[0] - r) ** 2 + 4 * (rgb[1] - g) ** 2 + (2 + (255 - mean) / 256) * (rgb[2] - b) ** 2;
-    if (distance < bestDistance) { bestDistance = distance; best = key; }
-  }
-  return best;
-}
-
-// A player wearing their team's shirt: their photo as a portrait card, with
-// the team shirt laid over the photo's own clothes. The shirt is scaled so its
-// shoulders meet the photo's and its collar sits at the neckline; the neck
-// opening and back collar are cut out of the shirt images, so the neck shows
-// through the V.
-function ShirtAvatar({ player, color }) {
-  return (
-    <span className="shirt-avatar" aria-hidden="true">
-      {player?.avatar_url && <img className="shirt-avatar-face" src={player.avatar_url} alt="" draggable={false} />}
-      <img className="shirt-avatar-shirt" src={`/shirts/${shirtFor(color)}.webp`} alt="" draggable={false} />
-    </span>
-  );
-}
-
+// A colored ring around the photo carries the team identity — same
+// language as .drag-player-card/.formation-player elsewhere, instead of a
+// separate illustrated jersey silhouette unique to this one spot.
 function AvatarJersey({ player, color, large = false, onClick }) {
   const Tag = onClick ? "button" : "div";
   return (
@@ -8648,7 +8596,7 @@ function AvatarJersey({ player, color, large = false, onClick }) {
       onClick={onClick}
       style={{ "--team": color }}
     >
-      <ShirtAvatar player={player} color={color} />
+      <img src={player?.avatar_url} alt="" />
       <span>{player?.full_name?.split(" ")[0]}</span>
     </Tag>
   );
