@@ -1568,6 +1568,25 @@ button.formation-player { cursor: grab; }
   box-shadow: 0 0 0 1px var(--line), 0 8px 24px var(--acc-glow);
 }
 .login-eyebrow { text-align: center; }
+/* SQUADIO brand: the app icon itself stands in for the login mark. */
+.login-mark.brand-mark {
+  display: block;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  background: none;
+  border-radius: 15px;
+}
+.login-card .brand-wordmark {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  /* letter-spacing trails the last letter; pull it back so the word centres */
+  margin-inline-end: -0.24em;
+}
 .login-title { margin-bottom: 24px; }
 .login-demo-note { text-align: start; }
 .login-grid { grid-template-columns: 1fr; }
@@ -4881,6 +4900,11 @@ button.pitch-field-title:disabled { opacity: 1; }
 .profile-menu-list .profile-menu-org.current { background: var(--turf-dim); }
 .profile-menu-list .profile-menu-org.current svg { color: var(--turf); }
 .profile-menu-list { min-width: 230px; max-width: min(300px, calc(100vw - 32px)); }
+/* The global button rule centers content, which left each row's icon wherever
+   its own text width put it — start every row at the same edge instead, so
+   the icons line up in one column (org rows and plain items alike). */
+.profile-menu-list button { justify-content: flex-start; }
+.profile-menu-org-text { text-align: start; }
 
 /* Post-login picker: one row per club, with your role there */
 .org-picker-list { gap: 8px; }
@@ -4969,30 +4993,6 @@ button.pitch-field-title:disabled { opacity: 1; }
 .payment-card { display: grid; gap: 12px; align-content: start; border-color: color-mix(in srgb, var(--acc) 45%, var(--line)); }
 .payment-card > * { margin: 0; }
 .payment-card h2 { font-size: 1.15rem; }
-.payment-details { display: grid; gap: 6px; margin: 0; }
-.payment-detail {
-  display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 6px 6px 12px;
-  background: var(--sunken);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-sm);
-}
-.payment-detail dt { font-size: .8rem; font-weight: 600; color: var(--ink-3); }
-.payment-detail dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: end; overflow-wrap: anywhere; }
-.payment-copy {
-  width: 36px;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink-3);
-}
-.payment-copy:hover:not(:disabled) { color: var(--ink); }
 /* The link out is a real <a> styled as the primary action */
 .payment-cta {
   display: inline-flex;
@@ -5200,3 +5200,51 @@ button.pitch-field-title:disabled { opacity: 1; }
 .game-row-score { font-variant-numeric: tabular-nums; }
 /* `.goal-events-list li span` makes every span grow — keep the chip's dot small. */
 .goal-events-list li .team-chip .assignment-swatch { flex: none; width: 12px; height: 12px; }
+
+/* Org picker as the step after login — the login card's place and look */
+.org-picker-step .org-picker-list { margin-top: 4px; }
+.org-picker-step .form-error { margin-top: 12px; }
+.org-picker-step .org-picker-hint { margin-top: 16px; font-size: .85rem; }
+.org-picker-step .org-picker-back { margin: 12px auto 0; }
+
+/* ── Penalty shoot-out (a level game decided on penalties) ── */
+.penalty-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+}
+.penalty-picker-label { font-size: .85rem; font-weight: 700; color: var(--ink-2); }
+.penalty-picker-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.penalty-picker-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.penalty-picker-options button.active {
+  border-color: var(--acc);
+  background: var(--acc-dim);
+  color: var(--acc);
+}
+.penalty-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--acc-dim);
+  color: var(--acc);
+  font-size: .75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.live-game-row > .penalty-badge { margin: 0 auto 8px; display: table; }
+.result-pens { font-size: .7em; font-weight: 600; opacity: .75; }

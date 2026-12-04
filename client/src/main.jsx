@@ -19,7 +19,6 @@ import {
   CircleUserRound,
   ClipboardList,
   Clock,
-  Copy,
   Crown,
   ExternalLink,
   Flag,
@@ -59,7 +58,7 @@ import {
 import "./styles.css";
 
 const API = import.meta.env.VITE_API_URL || "http://10.10.10.15:3015";
-const APP_NAME = "שיבוצניק";
+const APP_NAME = "SQUADIO";
 
 // A session "goes stale" after an hour with no real interaction (idle in the
 // foreground counts the same as being backgrounded or fully closed) — see
@@ -588,6 +587,28 @@ function App() {
   // Defensive: never render the shell without a bundle (would deref null below).
   if (!data) return <Splash text="טוען את המשחק..." />;
 
+  // The step after login for a multi-org account, shown once per fresh
+  // login — switchOrg marks orgChosen so it never interrupts the same login
+  // again. Back signs out, returning to the login form.
+  if (data.organizations?.length > 1 && !authUser?.orgChosen) {
+    return (
+      <>
+        <div className="login-page" dir="rtl">
+          <div className="ambient ambient-a" />
+          <div className="ambient ambient-b" />
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          <OrgPickerStep
+            title="לאיזה ארגון להיכנס?"
+            organizations={data.organizations.map((org) => ({ id: org.org_id, name: org.org_name, role: org.role }))}
+            onChoose={switchOrg}
+            onBack={logout}
+          />
+        </div>
+        {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
+      </>
+    );
+  }
+
   return (
     <div className={`app-shell${view === "admin" || view === "platform" ? " nav-hidden" : ""}`} dir="rtl">
       <div className="ambient ambient-a" />
@@ -735,15 +756,6 @@ function App() {
           onClose={() => setConfirm((current) => (current === confirm ? null : current))}
         />
       )}
-      {/* Shown once per fresh login for a multi-org account — switchOrg marks
-          orgChosen so this never interrupts the same login again. */}
-      {data?.organizations?.length > 1 && !authUser?.orgChosen && (
-        <OrgPickerModal
-          title="לאיזה ארגון להיכנס?"
-          organizations={data.organizations.map((org) => ({ id: org.org_id, name: org.org_name, role: org.role }))}
-          onChoose={switchOrg}
-        />
-      )}
     </div>
   );
 }
@@ -840,10 +852,19 @@ function LoginScreen({ onLogin, theme, onToggleTheme, setToast }) {
         ) : (
           <Splash text="בודק קישור הזמנה…" />
         )
+      ) : orgChoices ? (
+        <OrgPickerStep
+          title="באיזה ארגון להתחבר?"
+          organizations={orgChoices.map((org) => ({ id: org.org_id, name: org.name }))}
+          onChoose={(id) => login(orgChoices.find((org) => org.org_id === id)?.slug)}
+          onBack={() => { setOrgChoices(null); setError(""); }}
+          busy={busy}
+          error={error}
+        />
       ) : (
         <article className="glass login-card">
-          <div className="login-mark" aria-hidden="true"><Goal size={26} /></div>
-          <p className="eyebrow login-eyebrow">{APP_NAME}</p>
+          <img className="login-mark brand-mark" src="/icon.svg" alt="" aria-hidden="true" />
+          <p className="eyebrow login-eyebrow brand-wordmark">{APP_NAME}</p>
           <h1 className="login-title">כניסה לשחקנים ואדמינים</h1>
           <div className="form-grid login-grid">
             <Field label="טלפון">
@@ -875,49 +896,38 @@ function LoginScreen({ onLogin, theme, onToggleTheme, setToast }) {
           </div>
         </article>
       )}
-      {orgChoices && (
-        <OrgPickerModal
-          title="באיזה ארגון להתחבר?"
-          organizations={orgChoices.map((org) => ({ id: org.org_id, name: org.name }))}
-          onChoose={(id) => login(orgChoices.find((org) => org.org_id === id)?.slug)}
-        />
-      )}
     </div>
   );
 }
 
-// A small overlay listing organizations to choose between — used both when
-// the same login matches accounts in several clubs, and (in App) after a
-// successful login when the account belongs to more than one org.
-function OrgPickerModal({ title, organizations, onChoose }) {
-  useEffect(() => {
-    const scrollY = window.scrollY;
-    const body = document.body;
-    body.classList.add("modal-open");
-    body.style.top = `-${scrollY}px`;
-    return () => {
-      body.classList.remove("modal-open");
-      body.style.top = "";
-      window.scrollTo(0, scrollY);
-    };
-  }, []);
+// The step after the login form: a card in the login card's place listing
+// the organizations to choose between — used both when the same login
+// matches accounts in several clubs, and (in App) after a successful login
+// when the account belongs to more than one org. A page of its own rather
+// than an overlay, so a long list scrolls with the page like any other.
+function OrgPickerStep({ title, organizations, onChoose, onBack, busy = false, error = "" }) {
   return (
-    <div className="modal-backdrop">
-      <article className="glass confirm-card" role="alertdialog" aria-modal="true">
-        <span className="confirm-icon"><Users size={26} /></span>
-        <h2>{title}</h2>
-        <div className="org-picker-list">
-          {organizations.map((org) => (
-            <button key={org.id} className="org-picker-option" onClick={() => onChoose(org.id)}>
-              <Building2 size={18} aria-hidden="true" />
-              <span className="org-picker-name">{org.name}</span>
-              {org.role && <span className={`org-role-chip ${org.role}`}>{orgRoleLabel(org.role)}</span>}
-            </button>
-          ))}
-        </div>
-        <p className="muted">אפשר לעבור ארגון בכל רגע מתפריט הפרופיל.</p>
-      </article>
-    </div>
+    <article className="glass login-card org-picker-step">
+      <div className="login-mark" aria-hidden="true"><Users size={26} /></div>
+      <p className="eyebrow login-eyebrow">{APP_NAME}</p>
+      <h1 className="login-title">{title}</h1>
+      <div className="org-picker-list">
+        {organizations.map((org) => (
+          <button key={org.id} className="org-picker-option" onClick={() => onChoose(org.id)} disabled={busy}>
+            <Building2 size={18} aria-hidden="true" />
+            <span className="org-picker-name">{org.name}</span>
+            {org.role && <span className={`org-role-chip ${org.role}`}>{orgRoleLabel(org.role)}</span>}
+          </button>
+        ))}
+      </div>
+      {error && <div className="form-error">{error}</div>}
+      <p className="muted org-picker-hint">אפשר לעבור ארגון בכל רגע מתפריט הפרופיל.</p>
+      {onBack && (
+        <button className="ghost org-picker-back" onClick={onBack} disabled={busy}>
+          <ChevronRight size={16} />חזרה
+        </button>
+      )}
+    </article>
   );
 }
 
@@ -1112,7 +1122,7 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
   return (
     <section className="grid two">
       <PushNotificationPrompt player={player} setToast={setToast} />
-      <PaymentCard payment={payment} subscription={subscription} setToast={setToast} />
+      <PaymentCard payment={payment} subscription={subscription} />
       <article className="hero-panel glass" id="home-fixture">
         <div className="hero-copy">
           <p className="eyebrow"><CalendarDays size={13} /> {isRoundOver(bundle?.match?.status) ? "המשחק האחרון" : "המשחק הקרוב"}</p>
@@ -1191,7 +1201,7 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
 
       <RecentMatch bundle={bundle} player={player} />
       {subscription && (
-        <SubscriptionCard subscription={subscription} player={player} reload={reload} setToast={setToast} askConfirm={askConfirm} wide anchorId="home-subscription" />
+        <SubscriptionCard subscription={subscription} player={player} reload={reload} setToast={setToast} askConfirm={askConfirm} anchorId="home-subscription" />
       )}
       <MyHistoryCard player={player} />
     </section>
@@ -1200,9 +1210,8 @@ function PlayerHome({ player, bundle, subscription, reload, setToast, askConfirm
 
 // Shown only while this player has an open payment request (the server sends
 // `payment` just to them, once a link was sent and until they're marked
-// paid): the external payment page plus the fixed details its form asks
-// for, each one copyable.
-function PaymentCard({ payment, subscription, setToast }) {
+// paid): just the link out to the external payment page.
+function PaymentCard({ payment, subscription }) {
   if (!payment) return null;
   const monthName = subscription ? monthLabel(subscription.year, subscription.month) : "";
   const title = payment.forSubscription && payment.forMatch
@@ -1210,42 +1219,10 @@ function PaymentCard({ payment, subscription, setToast }) {
     : payment.forSubscription
       ? `תשלום מנוי ${monthName}`
       : "תשלום על המחזור הקרוב";
-  const details = [
-    ["שם פרטי", payment.firstName],
-    ["שם משפחה", payment.lastName],
-    ["ת.ז", payment.idNumber],
-    ["טלפון", payment.phone]
-  ].filter(([, value]) => value);
-
-  async function copy(label, value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      showToast(setToast, `${label} הועתק`, "success");
-    } catch {
-      showToast(setToast, "לא ניתן היה להעתיק. אפשר לסמן ולהעתיק ידנית.", "error");
-    }
-  }
-
   return (
     <article className="glass payment-card wide" id="home-payment">
       <p className="eyebrow"><Wallet size={13} /> תשלום</p>
       <h2>{title}</h2>
-      {details.length > 0 && (
-        <>
-          <p className="muted">בדף התשלום יש למלא את הפרטים האלה. אפשר להעתיק כל פרט בלחיצה.</p>
-          <dl className="payment-details">
-            {details.map(([label, value]) => (
-              <div key={label} className="payment-detail">
-                <dt>{label}</dt>
-                <dd dir="ltr">{value}</dd>
-                <button type="button" className="payment-copy" onClick={() => copy(label, value)} aria-label={`העתקת ${label}`}>
-                  <Copy size={15} />
-                </button>
-              </div>
-            ))}
-          </dl>
-        </>
-      )}
       {payment.subscriptionUrl && (
         <a className="payment-cta" href={payment.subscriptionUrl} target="_blank" rel="noopener noreferrer">
           {payment.forMatch ? "לתשלום המנוי" : "לתשלום"} <ExternalLink size={16} aria-hidden="true" />
@@ -2622,6 +2599,7 @@ function StatsView({ bundle, selectedPlayer }) {
           </div>
           <span className="pill">עדיין לא פורסמו</span>
         </article>
+        <MyHistoryCard player={selectedPlayer} />
         <RoundCard
           status={bundle?.match?.status}
           caption="התוצאות, הטבלה והמצטיינים יוצגו כאן לאחר פרסומם."
@@ -2638,6 +2616,9 @@ function StatsView({ bundle, selectedPlayer }) {
         </div>
         {bundle?.match?.match_date && <span className="pill">{formatDate(bundle.match.match_date)}</span>}
       </article>
+      {/* The same per-fixture history as on the home page, with its fixture
+          picker — any past fixture's full stats open from here too. */}
+      <MyHistoryCard player={selectedPlayer} />
       <FixtureStatsBody bundle={bundle} playerId={selectedPlayer?.id} />
     </section>
   );
@@ -2815,8 +2796,8 @@ function PitchStats({ pitch, goals, playerId }) {
               const teamB = teamById.get(game.team_b_id);
               if (!teamA || !teamB) return null;
               const done = game.team_a_goals != null && game.team_b_goals != null;
-              const aWon = done && game.team_a_goals > game.team_b_goals;
-              const bWon = done && game.team_b_goals > game.team_a_goals;
+              const aWon = done && (game.team_a_goals > game.team_b_goals || game.penalty_winner_id === teamA.id);
+              const bWon = done && (game.team_b_goals > game.team_a_goals || game.penalty_winner_id === teamB.id);
               const mine = myTeam && (myTeam.id === teamA.id || myTeam.id === teamB.id);
               return (
                 <li key={game.id} className={`result-row${mine ? " is-me" : ""}`}>
@@ -2828,6 +2809,7 @@ function PitchStats({ pitch, goals, playerId }) {
                   {/* LTR with B first so team A's goals sit on its own (right) side. */}
                   <strong className="result-score" dir="ltr">
                     {done ? `${game.team_b_goals} - ${game.team_a_goals}` : "—"}
+                    {done && game.penalty_winner_id && <small className="result-pens"> (פנדלים)</small>}
                   </strong>
                   <span className={`result-team result-team-end${bWon ? " won" : ""}`}>
                     {teamB.color_name}
@@ -3185,7 +3167,8 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
   // tab's templates). Only full admins can send, so only they are asked.
   function offerNotification(templateId, audienceType, audienceLabel, audienceParams = {}) {
     if (user?.role !== "admin") return;
-    const template = NOTIFICATION_TEMPLATES.find((item) => item.id === templateId);
+    // A template id, or a one-off { title, body } (e.g. a rescheduled round).
+    const template = typeof templateId === "object" ? templateId : NOTIFICATION_TEMPLATES.find((item) => item.id === templateId);
     if (!template) return;
     askConfirm({
       title: "לשלוח התראה לשחקנים?",
@@ -3196,6 +3179,24 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
         method: "POST",
         body: { audienceType, audienceParams, title: template.title, body: template.body, audienceLabel },
         success: "ההתראה נשלחה"
+      })
+    });
+  }
+  // Same idea for a payment link: sending the link only puts the payment
+  // card on the player's home screen; the push about it is offered here and
+  // sent only if the admin confirms (`notify: true` on the same route).
+  function offerPaymentLinkPush(path, playerName, notification) {
+    if (!notification) return;
+    askConfirm({
+      title: `לשלוח התראה ל${playerName}?`,
+      text: `${notification.title}\n${notification.body}`,
+      confirmLabel: "שליחת התראה",
+      cancelLabel: "לא עכשיו",
+      onConfirm: () => mutate(path, {
+        method: "POST",
+        body: { notify: true },
+        success: "ההתראה נשלחה",
+        skipReload: true
       })
     });
   }
@@ -3234,7 +3235,7 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
           toolbar instead of this card. The subscription tab isn't about any
           one fixture at all. */}
       {tab !== "teams" && tab !== "subscription" && tab !== "notifications" && <FixtureContext bundle={bundle} />}
-      {tab === "fixtures" && <AdminFixtures fixtures={data.fixtures || []} selectedMatchId={selectedMatchId} setSelectedMatchId={setSelectedMatchId} mutate={mutate} />}
+      {tab === "fixtures" && <AdminFixtures fixtures={data.fixtures || []} selectedMatchId={selectedMatchId} setSelectedMatchId={setSelectedMatchId} mutate={mutate} offerNotification={offerNotification} />}
       {tab === "control" && (
         <AdminControl
           bundle={bundle}
@@ -3263,9 +3264,9 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
           <CancellationAlerts rows={data.pendingCancellations} mutate={mutate} setSelectedMatchId={setSelectedMatchId} />
         </>
       )}
-      {tab === "registration" && <AdminRegistration bundle={bundle} players={data.players} mutate={mutate} user={user} weights={rankWeights} />}
+      {tab === "registration" && <AdminRegistration bundle={bundle} players={data.players} mutate={mutate} user={user} weights={rankWeights} offerPaymentLinkPush={offerPaymentLinkPush} />}
       {tab === "teams" && <AdminTeams bundle={bundle} players={data.players} mutate={mutate} weights={rankWeights} />}
-      {tab === "subscription" && <AdminSubscription data={data} mutate={mutate} setToast={setToast} selectSubscription={selectSubscription} />}
+      {tab === "subscription" && <AdminSubscription data={data} mutate={mutate} setToast={setToast} selectSubscription={selectSubscription} offerPaymentLinkPush={offerPaymentLinkPush} />}
       {tab === "notifications" && <AdminNotifications data={data} mutate={mutate} setToast={setToast} />}
       {tab === "results" && <AdminResults bundle={bundle} players={data.players} mutate={mutate} />}
       {tab === "audit" && <AuditLog rows={data.audit} />}
@@ -3437,7 +3438,7 @@ function FixtureContext({ bundle }) {
   );
 }
 
-function AdminFixtures({ fixtures, selectedMatchId, setSelectedMatchId, mutate }) {
+function AdminFixtures({ fixtures, selectedMatchId, setSelectedMatchId, mutate, offerNotification }) {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 7);
   const [form, setForm] = useState({
@@ -3530,7 +3531,7 @@ function AdminFixtures({ fixtures, selectedMatchId, setSelectedMatchId, mutate }
               </div>
               {fixture.id === editingId && (
                 <div className="fixture-edit-panel">
-                  <MatchEditor match={fixture} mutate={mutate} />
+                  <MatchEditor match={fixture} mutate={mutate} offerNotification={offerNotification} />
                 </div>
               )}
             </div>
@@ -4273,17 +4274,11 @@ const PAYMENT_LINK_URL_FIELDS = [
   ["days2", "מנוי חודשי - 2 ימים"],
   ["days1", "מנוי חודשי - יום אחד"]
 ];
-const PAYMENT_LINK_FIELDS = [
-  ...PAYMENT_LINK_URL_FIELDS.map(([key, label]) => [key, label, "url"]),
-  ["firstName", "שם פרטי", "text"],
-  ["lastName", "שם משפחה", "text"],
-  ["idNumber", "ת.ז", "text"],
-  ["phone", "טלפון", "tel"]
-];
+const PAYMENT_LINK_FIELDS = PAYMENT_LINK_URL_FIELDS.map(([key, label]) => [key, label, "url"]);
 
-// The external payment page (e.g. Fizikal) and the fixed details its form
-// asks for. Players see them only on a payment card, and only after a link
-// was sent to them (see PaymentCard and /api/bootstrap).
+// The external payment pages (e.g. Fizikal). Players see a link only on a
+// payment card, and only after it was sent to them (see PaymentCard and
+// /api/bootstrap).
 function PaymentLinkSettings({ settings, mutate }) {
   const saved = settings?.payment_link || {};
   const [draft, setDraft] = useState(() =>
@@ -4298,7 +4293,7 @@ function PaymentLinkSettings({ settings, mutate }) {
           <h2>קישורי תשלום</h2>
         </div>
       </div>
-      <p className="muted">קישור לכל סוג תשלום. השחקן מקבל את הקישור המתאים לו (משחק בודד, או מנוי לפי מספר הימים שהוא משלם עליהם), והוא והפרטים מוצגים לו רק אחרי ששלחו לו קישור תשלום ועד שסומן כשולם.</p>
+      <p className="muted">קישור לכל סוג תשלום. השחקן מקבל את הקישור המתאים לו (משחק בודד, או מנוי לפי מספר הימים שהוא משלם עליהם), והוא מוצג לו רק אחרי ששלחו לו קישור תשלום ועד שסומן כשולם.</p>
       <div className="form-grid payment-link-form">
         {PAYMENT_LINK_FIELDS.map(([key, label, type]) => (
           <Field key={key} label={label} wide={type === "url"}>
@@ -4306,7 +4301,6 @@ function PaymentLinkSettings({ settings, mutate }) {
               id={`payment-link-${key}`}
               type={type}
               dir="ltr"
-              inputMode={key === "idNumber" ? "numeric" : undefined}
               placeholder={type === "url" ? "https://" : ""}
               value={draft[key]}
               onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))}
@@ -4650,7 +4644,7 @@ function nextCalendarMonth() {
 // paid — see db/migrations/012_monthly_subscriptions.sql for the full
 // rationale. Total/amount-due are never edited directly, only days and
 // price — the total is always their product, computed server-side.
-function AdminSubscription({ data, mutate, setToast, selectSubscription }) {
+function AdminSubscription({ data, mutate, setToast, selectSubscription, offerPaymentLinkPush }) {
   const subscription = data.subscription;
   // The month to offer creating: the one after the latest month that
   // already has a subscription (so on Oct 22, with October open, that's
@@ -4697,11 +4691,15 @@ function AdminSubscription({ data, mutate, setToast, selectSubscription }) {
     // background without forcing a full bundle reload first. A day toggle
     // trusts its own optimistic state; the next mutate() that DOES reload
     // (price save, publish, ...) catches everything up.
+    // Once someone has paid, removing a day (rain) credits them and adding a
+    // replacement day takes it back — reload so those rows show it.
+    const anyPaid = subscription.signups?.some((signup) => signup.paid);
     mutate(`/api/admin/subscriptions/${subscription.id}`, {
       method: "PATCH",
       body: { matchDates: nextDates },
-      silent: true,
-      skipReload: true
+      ...(anyPaid
+        ? { success: has ? "היום הוסר · מי ששילם קיבל זיכוי" : "היום נוסף · זיכויי גשם שלא נוצלו עודכנו" }
+        : { silent: true, skipReload: true })
     });
   }
 
@@ -4743,13 +4741,16 @@ function AdminSubscription({ data, mutate, setToast, selectSubscription }) {
     });
   }
 
-  // Puts the payment card on this player's home screen and notifies them.
+  // Puts the payment card on this player's home screen, then asks whether
+  // to also notify them — the push is never sent without that confirmation.
   function sendPaymentLink(signup) {
-    mutate(`/api/admin/subscriptions/${subscription.id}/signups/${signup.id}/payment-link`, {
+    const path = `/api/admin/subscriptions/${subscription.id}/signups/${signup.id}/payment-link`;
+    mutate(path, {
       method: "POST",
       confirm: signup.payment_link_sent_at ? `לשלוח שוב קישור תשלום ל${signup.player_name}?` : `לשלוח קישור תשלום ל${signup.player_name}?`,
-      confirmText: "השחקן יקבל התראה, וקישור התשלום יופיע בעמוד הראשי שלו עד שיסומן כשולם.",
-      success: "קישור התשלום נשלח"
+      confirmText: "קישור התשלום יופיע בעמוד הראשי של השחקן עד שיסומן כשולם. אחר כך אפשר לבחור אם לשלוח לו גם התראה.",
+      success: "קישור התשלום נשלח",
+      after: (payload) => offerPaymentLinkPush?.(path, signup.player_name, payload.notification)
     });
   }
 
@@ -4862,7 +4863,8 @@ function AdminSubscription({ data, mutate, setToast, selectSubscription }) {
                     <strong>{signup.player_name}</strong>
                     <small>
                       {signup.paid
-                        ? `שולם · ${signup.amount_due}₪`
+                        ? `שולם · ${Math.max(0, ((signup.paid_days ?? subscription.match_dates.length) - (signup.credits_used || 0)) * subscription.price_per_match)}₪`
+                          + (signup.rain_credits > 0 ? ` · זיכוי גשם: ${signup.rain_credits} ${signup.rain_credits === 1 ? "משחק" : "משחקים"}` : "")
                         : `לתשלום: ${signup.amount_due}₪${signup.payment_link_sent_at ? " · קישור תשלום נשלח" : ""}`}
                     </small>
                   </div>
@@ -5272,7 +5274,7 @@ function AdminNotifications({ data, mutate, setToast }) {
   );
 }
 
-function MatchEditor({ match, mutate }) {
+function MatchEditor({ match, mutate, offerNotification }) {
   const [form, setForm] = useState({
     title: match.title,
     match_date: dateInput(match.match_date),
@@ -5299,7 +5301,25 @@ function MatchEditor({ match, mutate }) {
       <Field label="מחיר חד פעמי"><input type="number" value={form.one_time_price} onChange={(event) => setForm({ ...form, one_time_price: Number(event.target.value) })} /></Field>
       <Field label="קישור תשלום" wide><input value={form.payment_link} placeholder="קישור תשלום" onChange={(event) => setForm({ ...form, payment_link: event.target.value })} /></Field>
       <Field label="באנר" wide><input value={form.banner} placeholder="באנר לשחקנים" onChange={(event) => setForm({ ...form, banner: event.target.value })} /></Field>
-      <button className="primary" onClick={() => mutate(`/api/admin/matches/${match.id}`, { body: form, success: "המשחק נשמר" })}>שמור משחק</button>
+      <button className="primary" onClick={() => {
+        // Moved for rain (or anything else)? Registrations stay as they are,
+        // so offer to tell everyone registered the new date/time right away.
+        const moved = form.match_date !== dateInput(match.match_date) || form.starts_at !== match.starts_at?.slice(0, 5);
+        mutate(`/api/admin/matches/${match.id}`, {
+          body: form,
+          success: "המשחק נשמר",
+          after: () => {
+            if (!moved) return;
+            offerNotification?.(
+              {
+                title: `${form.title} נדחה`,
+                body: `המחזור הועבר ל־${isoToDisplay(form.match_date)} בשעה ${form.starts_at}. ההרשמה שלך נשארת בתוקף — אם לא תוכל להגיע, אפשר לבטל באפליקציה.`
+              },
+              "match", "הרשומים למחזור", { matchId: match.id }
+            );
+          }
+        });
+      }}>שמור משחק</button>
     </div>
   );
 }
@@ -6099,7 +6119,7 @@ function playerStatusLabel(status) {
   return { pending: "ממתין", active: "פעיל", inactive: "ארכיון", blocked: "חסום" }[status] || status;
 }
 
-function AdminRegistration({ bundle, players, mutate, user, weights }) {
+function AdminRegistration({ bundle, players, mutate, user, weights, offerPaymentLinkPush }) {
   const [picked, setPicked] = useState(null);
   // Game-day replacement, tap-to-pick like everything else here: tap a
   // standby player to mark them, then tap an approved player to decide what
@@ -6370,6 +6390,7 @@ function AdminRegistration({ bundle, players, mutate, user, weights }) {
                       number={groupOffsets[groupIndex] + index + 1}
                       isFullGroup={isFull}
                       mutate={mutate}
+                      offerPaymentLinkPush={offerPaymentLinkPush}
                       picked={picked}
                       onPick={pickRegistration}
                       onMoveHere={moveRegistration}
@@ -6482,7 +6503,7 @@ function AddPlayerToFixture({ bundle, players, mutate }) {
   );
 }
 
-function AdminRegistrationRow({ registration, number, isFullGroup, mutate, picked, onPick, onMoveHere, onOpenProfile, isStandbyPicked, standbyModeActive, onPickStandby, onPickApproved }) {
+function AdminRegistrationRow({ registration, number, isFullGroup, mutate, offerPaymentLinkPush, picked, onPick, onMoveHere, onOpenProfile, isStandbyPicked, standbyModeActive, onPickStandby, onPickApproved }) {
   const isOneTimer = !registration.is_monthly_member;
   const isPicked = picked === registration.id;
   const isStandbyRow = registration.status === "standby";
@@ -6549,8 +6570,9 @@ function AdminRegistrationRow({ registration, number, isFullGroup, mutate, picke
       {/* On a phone these collapse to their icons (.btn-text is hidden) so the
           whole registration stays on one line; desktop keeps the wording. */}
       <div className="row-actions" onClick={(event) => event.stopPropagation()}>
-        {/* Sends the real link: a notification plus the payment card on the
-            player's home screen. Their place in the queue doesn't change. */}
+        {/* Sends the real link: the payment card on the player's home screen,
+            then an offer (never automatic) to notify them too. Their place in
+            the queue doesn't change. */}
         {canSendPaymentLink && (
           <button
             title={linkSent ? "שליחה חוזרת של קישור תשלום" : "שליחת קישור תשלום"}
@@ -6558,8 +6580,9 @@ function AdminRegistrationRow({ registration, number, isFullGroup, mutate, picke
             onClick={() => mutate(`/api/admin/registrations/${registration.id}/payment-link`, {
               method: "POST",
               confirm: linkSent ? `לשלוח שוב קישור תשלום ל${registration.player_name}?` : `לשלוח קישור תשלום ל${registration.player_name}?`,
-              confirmText: "השחקן יקבל התראה, וקישור התשלום יופיע בעמוד הראשי שלו עד שהתשלום יאושר.",
-              success: "קישור התשלום נשלח"
+              confirmText: "קישור התשלום יופיע בעמוד הראשי של השחקן עד שהתשלום יאושר. אחר כך אפשר לבחור אם לשלוח לו גם התראה.",
+              success: "קישור התשלום נשלח",
+              after: (payload) => offerPaymentLinkPush?.(`/api/admin/registrations/${registration.id}/payment-link`, registration.player_name, payload.notification)
             })}
           >
             <Wallet size={15} /><span className="btn-text">{linkSent ? "שליחה חוזרת" : "קישור תשלום"}</span>
@@ -6775,7 +6798,8 @@ function AdminTeams({ bundle, players, mutate, weights }) {
   if (!bundle) return <p className="muted">אין מחזור פעיל. יש ליצור מחזור חדש בלשונית "מחזורים"</p>;
   const eligibleIds = new Set(
     bundle.registrations
-      .filter((item) => item.status === "attending")
+      // Unpaid seat holders play too — they just still owe the money.
+      .filter((item) => ["attending", "payment_pending"].includes(item.status))
       .map((item) => item.player_id)
   );
   // The bank is always sorted back into registration order, not append order —
@@ -8002,6 +8026,32 @@ function NewGameForm({ pitchId, teams, mutate, onDone }) {
 
 // Collapsed to just the scoreline by default — who scored/assisted is one
 // tap away, but doesn't need to eat screen space for every game at once.
+// A level game can be settled by a shoot-out: pick which side won it (or
+// "no" for a plain draw). The scoreline itself never changes — the winner
+// only earns 2 points to the loser's 1 instead of 1 each.
+function PenaltyPicker({ teamA, teamB, value, onChange, disabled = false }) {
+  return (
+    <div className="penalty-picker" role="group" aria-label="הכרעה בפנדלים">
+      <span className="penalty-picker-label">תיקו · הוכרע בפנדלים?</span>
+      <div className="penalty-picker-options">
+        <button type="button" className={!value ? "active" : ""} disabled={disabled} onClick={() => onChange(null)}>לא</button>
+        {[teamA, teamB].filter(Boolean).map((team) => (
+          <button type="button" key={team.id} className={value === team.id ? "active" : ""} disabled={disabled} onClick={() => onChange(team.id)}>
+            <span className="team-dot" style={{ background: team.color_hex }} aria-hidden="true" />
+            {team.color_name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PenaltyBadge({ game, teams }) {
+  const winner = game.penalty_winner_id && teams.find((team) => team.id === game.penalty_winner_id);
+  if (!winner) return null;
+  return <span className="penalty-badge" title={`${winner.color_name} ניצחה בפנדלים`}>פנדלים: {winner.color_name}</span>;
+}
+
 function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collapse, readOnly = false }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
   useEffect(() => {
@@ -8023,6 +8073,7 @@ function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collaps
         <span className="live-game-row-team"><TeamChip team={teamB} /></span>
         <ChevronLeft size={18} className={open ? "alert-chevron open" : "alert-chevron"} />
       </button>
+      {!open && <PenaltyBadge game={game} teams={teams} />}
 
       {open && (
         <div className="live-game-row-body">
@@ -8060,9 +8111,20 @@ function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collaps
 
           {goals.length === 0 && readOnly && <p className="muted">לא נרשמו שערים במשחק הזה.</p>}
 
+          {readOnly && <PenaltyBadge game={game} teams={teams} />}
+
           {!readOnly && (
             <>
               <AddGoalForm pitchId={pitchId} game={game} teamA={teamA} teamB={teamB} mutate={mutate} />
+
+              {game.team_a_goals === game.team_b_goals && (
+                <PenaltyPicker
+                  teamA={teamA}
+                  teamB={teamB}
+                  value={game.penalty_winner_id}
+                  onChange={(penaltyWinnerId) => mutate(`/api/pitches/${pitchId}/games/${game.id}`, { method: "PATCH", body: { penaltyWinnerId } })}
+                />
+              )}
 
               <button
                 type="button"
@@ -8209,6 +8271,7 @@ function GameRow({ game, pitch, goals, mutate }) {
           <TeamChip team={teamOf(pitch, game.team_b_id)} />
         </strong>
         <span>{game.ended_by === "time" ? "זמן" : "2 שערים"}</span>
+        <PenaltyBadge game={game} teams={pitch.teams} />
         {!editing && goals.length > 0 && (
           <button type="button" className="ghost game-events-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
             {goals.length} כובשים <ChevronLeft size={16} className={open ? "alert-chevron open" : "alert-chevron"} />
@@ -8245,9 +8308,11 @@ function EditGameForm({ game, pitch, goals, mutate }) {
   const [teamAGoals, setTeamAGoals] = useState(game.team_a_goals);
   const [teamBGoals, setTeamBGoals] = useState(game.team_b_goals);
   const [endedBy, setEndedBy] = useState(game.ended_by);
+  const [penaltyWinnerId, setPenaltyWinnerId] = useState(game.penalty_winner_id || null);
 
   const teamA = pitch.teams.find((team) => team.id === teamAId);
   const teamB = pitch.teams.find((team) => team.id === teamBId);
+  const level = teamAGoals === teamBGoals;
 
   return (
     <div className="stack edit-game-form">
@@ -8275,6 +8340,9 @@ function EditGameForm({ game, pitch, goals, mutate }) {
         </div>
       </div>
       {teamAId === teamBId && <p className="form-error">יש לבחור שתי קבוצות שונות</p>}
+      {level && teamAId !== teamBId && (
+        <PenaltyPicker teamA={teamA} teamB={teamB} value={penaltyWinnerId} onChange={setPenaltyWinnerId} />
+      )}
       <div className="form-grid">
         <Field label="סיום המשחק" wide>
           <select value={endedBy} onChange={(event) => setEndedBy(event.target.value)}>
@@ -8287,7 +8355,10 @@ function EditGameForm({ game, pitch, goals, mutate }) {
           disabled={teamAId === teamBId}
           onClick={() => mutate(`/api/admin/games/${game.id}`, {
             method: "PATCH",
-            body: { teamAId, teamBId, teamAGoals, teamBGoals, endedBy },
+            body: {
+              teamAId, teamBId, teamAGoals, teamBGoals, endedBy,
+              penaltyWinnerId: level && [teamAId, teamBId].includes(penaltyWinnerId) ? penaltyWinnerId : null
+            },
             success: "המשחק עודכן"
           })}
         >
@@ -8387,6 +8458,7 @@ function ResultForm({ pitch, mutate }) {
   const [teamAGoals, setTeamAGoals] = useState(0);
   const [teamBGoals, setTeamBGoals] = useState(0);
   const [endedBy, setEndedBy] = useState("time");
+  const [penaltyWinnerId, setPenaltyWinnerId] = useState(null);
   const [events, setEvents] = useState([]);
 
   const teamA = pitch.teams.find((team) => team.id === teamAId);
@@ -8456,6 +8528,9 @@ function ResultForm({ pitch, mutate }) {
           </div>
         </div>
       </div>
+      {teamAGoals === teamBGoals && teamAId !== teamBId && (
+        <PenaltyPicker teamA={teamA} teamB={teamB} value={penaltyWinnerId} onChange={setPenaltyWinnerId} />
+      )}
       <div className="form-grid">
         <Field label="סיום המשחק" wide><select value={endedBy} onChange={(event) => setEndedBy(event.target.value)}><option value="time">נגמר בזמן</option><option value="two_goals">נגמר ב-2 שערים</option></select></Field>
       </div>
@@ -8505,6 +8580,7 @@ function ResultForm({ pitch, mutate }) {
           teamAGoals,
           teamBGoals,
           endedBy,
+          penaltyWinnerId: teamAGoals === teamBGoals && [teamAId, teamBId].includes(penaltyWinnerId) ? penaltyWinnerId : null,
           events: events.filter((event) => event.ownGoal || event.scorerId)
         },
         success: "המשחק נוסף",
@@ -8512,6 +8588,7 @@ function ResultForm({ pitch, mutate }) {
           setTeamAGoals(0);
           setTeamBGoals(0);
           setEndedBy("time");
+          setPenaltyWinnerId(null);
           setEvents([]);
         }
       })}>הוסף משחק</button>

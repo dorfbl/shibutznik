@@ -174,7 +174,9 @@ CREATE TABLE game_results (
   team_a_goals INTEGER NOT NULL DEFAULT 0,
   team_b_goals INTEGER NOT NULL DEFAULT 0,
   ended_by TEXT NOT NULL DEFAULT 'time',
-  sort_order INTEGER NOT NULL
+  sort_order INTEGER NOT NULL,
+  -- A drawn game decided on penalties: the shoot-out winner (see 018).
+  penalty_winner_id UUID REFERENCES teams(id) ON DELETE SET NULL
 );
 
 CREATE TABLE goal_events (
@@ -252,6 +254,10 @@ CREATE TABLE subscription_signups (
   paid_at         TIMESTAMPTZ,
   requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   payment_link_sent_at TIMESTAMPTZ,
+  -- What the payment covered — see migrations/018_penalties_and_rain_credits.sql.
+  paid_days       INTEGER,
+  credits_used    INTEGER NOT NULL DEFAULT 0,
+  rain_credits    INTEGER NOT NULL DEFAULT 0,
   UNIQUE (subscription_id, player_id)
 );
 

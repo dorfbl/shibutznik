@@ -11,3 +11,6 @@ bad/
 
 .claude/
 *.log
+
+# Production database dumps (phone numbers, password hashes) — never commit
+db/backups/
