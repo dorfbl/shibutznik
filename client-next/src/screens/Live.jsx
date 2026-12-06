@@ -41,14 +41,22 @@ function PitchLive({ pitchId, readOnly }) {
   const [state, setState] = useState(null);
   const [picking, setPicking] = useState(false);
   const [goalFor, setGoalFor] = useState(null);
-  const load = useCallback(async () => {
-    try { setState(await api(`/api/pitches/${pitchId}/games`)); } catch (e) { toast(e.message, "error"); }
+  // silent: background polls don't toast (the offline bar covers no-network).
+  const load = useCallback(async ({ silent = false } = {}) => {
+    try {
+      const next = await api(`/api/pitches/${pitchId}/games`);
+      setState((cur) => (cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+    } catch (e) { if (!silent) toast(e.message, "error"); }
   }, [pitchId, toast]);
   useEffect(() => {
     load();
-    // Other phones on the pitch record too — keep this one in step.
-    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 8000);
-    return () => clearInterval(t);
+    // Other phones on the pitch record too — keep this one in step, and
+    // catch up at once when the phone comes back to the app.
+    const poll = () => { if (document.visibilityState === "visible") load({ silent: true }); };
+    const t = setInterval(poll, 8000);
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+    return () => { clearInterval(t); window.removeEventListener("focus", poll); document.removeEventListener("visibilitychange", poll); };
   }, [load]);
   if (!state) return <div className="slab center muted">טוען…</div>;
 
@@ -63,11 +71,11 @@ function PitchLive({ pitchId, readOnly }) {
   async function act(fn, ok) {
     try { await fn(); await load(); if (ok) toast(ok); return true; } catch (e) { toast(e.message, "error"); if (e.status === 409) await load(); return false; }
   }
-  async function scored(teamObj, scorerId, assistId, ownGoal) {
+  async function scored(teamObj, scorerId, assistId, ownGoal, clientKey) {
     try {
       // expectLatest: if another phone has started a newer game, the server
       // refuses instead of putting this goal into the previous one.
-      await post(`/api/pitches/${pitchId}/games/${current.id}/goals`, ownGoal ? { ownGoal: true, teamId: teamObj.id, expectLatest: true } : { scorerId, assistId: assistId || undefined, expectLatest: true });
+      await post(`/api/pitches/${pitchId}/games/${current.id}/goals`, ownGoal ? { ownGoal: true, teamId: teamObj.id, expectLatest: true, clientKey } : { scorerId, assistId: assistId || undefined, expectLatest: true, clientKey });
       setGoalFor(null);
       const name = ownGoal ? "שער עצמי" : teamObj.players.find((p) => p.id === scorerId)?.full_name;
       celebrate("גוֹל!", teamObj.color_hex, `${name} · ${teamObj.color_name}`);
@@ -141,11 +149,11 @@ function PitchLive({ pitchId, readOnly }) {
       )}
 
       <NewGameSheet open={picking} teams={teams} onClose={() => setPicking(false)}
-        onCreate={async (a, b) => {
+        onCreate={async (a, b, clientKey) => {
           // afterGameId: the game this phone is showing. If another phone
           // kicked off meanwhile, the server says so (409) instead of making
           // a second game; the same pairing just joins the game already started.
-          await act(() => post(`/api/pitches/${pitchId}/games`, { teamAId: a, teamBId: b, afterGameId: current?.id ?? null }), "יאללה, שורקים!");
+          await act(() => post(`/api/pitches/${pitchId}/games`, { teamAId: a, teamBId: b, afterGameId: current?.id ?? null, clientKey }), "יאללה, שורקים!");
           setPicking(false);
         }} />
       <GoalSheet team={goalFor} other={current && goalFor ? team(goalFor.id === current.team_a_id ? current.team_b_id : current.team_a_id) : null}
@@ -214,7 +222,10 @@ function GoalList({ goals, teams, onDelete, readOnly }) {
 
 function NewGameSheet({ open, teams, onClose, onCreate }) {
   const [sel, setSel] = useState([]);
-  useEffect(() => { if (open) setSel([]); }, [open]);
+  // One key per opening: a retried or double-sent kick-off from this sheet
+  // returns the same game.
+  const key = useRef("");
+  useEffect(() => { if (open) { setSel([]); key.current = newKey(); } }, [open]);
   const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length === 2 ? [s[1], id] : [...s, id]));
   return (
     <Sheet open={open} onClose={onClose} kicker="משחק חדש" title="מי עולה לשחק?">
@@ -231,7 +242,7 @@ function NewGameSheet({ open, teams, onClose, onCreate }) {
             );
           })}
         </div>
-        <Btn className="primary block big-cta" disabled={sel.length !== 2} onClick={() => onCreate(sel[0], sel[1])}>שריקת פתיחה</Btn>
+        <Btn className="primary block big-cta" disabled={sel.length !== 2} onClick={() => onCreate(sel[0], sel[1], key.current)}>שריקת פתיחה</Btn>
       </div>
     </Sheet>
   );
@@ -239,7 +250,9 @@ function NewGameSheet({ open, teams, onClose, onCreate }) {
 
 function GoalSheet({ team, other, onClose, onScore }) {
   const [scorer, setScorer] = useState(null);
-  useEffect(() => { setScorer(null); }, [team]);
+  // One key per goal being entered: a retry after a timeout never records it twice.
+  const key = useRef("");
+  useEffect(() => { setScorer(null); key.current = newKey(); }, [team]);
   if (!team) return <Sheet open={false} onClose={onClose} />;
   const players = team.players;
   return (
@@ -248,7 +261,7 @@ function GoalSheet({ team, other, onClose, onScore }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 10 }}>
           {players.filter((p) => p.id !== scorer).map((p, i) => (
             <motion.button key={p.id} initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: i * 0.03 }} whileTap={{ scale: 0.9 }}
-              onClick={() => { haptic(10); if (!scorer) setScorer(p.id); else onScore(team, scorer, p.id); }}
+              onClick={() => { haptic(10); if (!scorer) setScorer(p.id); else onScore(team, scorer, p.id, false, key.current); }}
               style={{ display: "grid", justifyItems: "center", gap: 6, padding: "12px 6px", borderRadius: 20, background: "var(--bg-2)", border: "1px solid var(--edge)" }}>
               <Avatar name={p.full_name} src={p.avatar_url} size="lg" team={team.color_hex} />
               <b style={{ fontSize: 13 }}>{p.full_name}</b>
@@ -256,8 +269,8 @@ function GoalSheet({ team, other, onClose, onScore }) {
           ))}
         </div>
         {scorer
-          ? <Btn className="primary block" onClick={() => onScore(team, scorer, null)}>בלי בישול</Btn>
-          : <button className="btn ghost block" onClick={() => onScore(team, null, null, true)}>שער עצמי של {other?.color_name} לטובת {team.color_name}</button>}
+          ? <Btn className="primary block" onClick={() => onScore(team, scorer, null, false, key.current)}>בלי בישול</Btn>
+          : <button className="btn ghost block" onClick={() => onScore(team, null, null, true, key.current)}>שער עצמי של {other?.color_name} לטובת {team.color_name}</button>}
       </div>
     </Sheet>
   );
@@ -340,4 +353,8 @@ export function MatchClock() {
       </div>
     </Reveal>
   );
+}
+
+function newKey() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }

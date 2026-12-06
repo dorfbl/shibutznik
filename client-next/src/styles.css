@@ -485,3 +485,13 @@ a { color: var(--volt); }
   .game-li .side svg { width: 16px; height: 16px; }
   .game-li .score { font-size: 22px; min-width: 40px; }
 }
+
+/* Sheets take focus when they open (keyboard / screen readers); the panel itself shows no ring. */
+.sheet:focus { outline: none; }
+
+/* Shown while the device has no network. */
+.offline-bar {
+  position: fixed; z-index: 90; top: calc(env(safe-area-inset-top) + 8px); inset-inline: 12px; margin: 0 auto; width: fit-content; max-width: calc(100% - 24px);
+  display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px;
+  background: var(--flare, #ff5a36); color: #fff; font-weight: 700; font-size: 14px; box-shadow: 0 6px 20px rgb(0 0 0 / .25);
+}

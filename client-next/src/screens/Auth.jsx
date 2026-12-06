@@ -33,7 +33,10 @@ function Hero() {
 
 function Login() {
   const { setSession } = useApp();
-  const [phone, setPhone] = useState("");
+  // Sent here because the session expired? Say so, and keep the phone number.
+  const [expired] = useState(() => { try { return JSON.parse(sessionStorage.getItem("sq:expired") || "null"); } catch { return null; } });
+  const [phone, setPhone] = useState(expired?.phone || "");
+  const [badInvite] = useState(() => { const v = sessionStorage.getItem("sq:bad-invite"); sessionStorage.removeItem("sq:bad-invite"); return v; });
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [choices, setChoices] = useState(null);
@@ -41,7 +44,8 @@ function Login() {
     setError("");
     try {
       const res = await post("/api/login", { phone, password, orgSlug });
-      setSession({ token: res.token, orgId: res.user.org_id, orgChosen: Boolean(orgSlug) });
+      sessionStorage.removeItem("sq:expired");
+      setSession({ token: res.token, orgId: res.user.org_id, orgChosen: Boolean(orgSlug), phone });
     } catch (e) {
       if (e.status === 409 && e.payload?.needsOrg) setChoices(e.payload.organizations);
       else setError(e.message);
@@ -68,6 +72,16 @@ function Login() {
   return (
     <Reveal i={1} className="slab stack lg">
       <div><div className="kicker">כניסה</div><h1 className="title">יאללה למגרש</h1></div>
+      {badInvite && (
+        <div className="chip flare" role="alert" style={{ height: "auto", padding: "10px 14px", whiteSpace: "normal" }}>
+          {badInvite === "net" ? "לא הצלחנו לבדוק את קישור ההזמנה — אין חיבור. נסו לפתוח אותו שוב" : "קישור ההזמנה לא תקין או שכבר לא בתוקף — בקשו מהמנהל קישור חדש"}
+        </div>
+      )}
+      {expired && !error && (
+        <div className="chip gold" role="status" style={{ height: "auto", padding: "10px 14px", whiteSpace: "normal" }}>
+          פג תוקף ההתחברות — התחברו שוב{expired.phone ? " עם הסיסמה שלכם" : ""}
+        </div>
+      )}
       <Field label="טלפון" value={phone} inputMode="tel" maxLength={10} autoFocus onChange={(v) => setPhone(v.replace(/\D/g, "").slice(0, 10))}
         hint={phone.length === 10 && !isValidPhone(phone) ? "מספר נייד ישראלי בלבד" : ""} />
       <Field label="סיסמה" type="password" value={password} onChange={setPassword} onEnter={() => ready && login()} />
@@ -88,7 +102,12 @@ function Join({ code }) {
   useEffect(() => {
     post("/api/organizations/lookup", { joinCode: code })
       .then(setInfo)
-      .catch(() => { history.replaceState(null, "", location.pathname); location.reload(); });
+      // Unknown / expired code: back to login, saying why (A1-11).
+      .catch((e) => {
+        sessionStorage.setItem("sq:bad-invite", e.status === 0 ? "net" : "code");
+        history.replaceState(null, "", location.pathname);
+        location.reload();
+      });
   }, [code]);
   if (!info) return <div className="center"><Loader2 className="spin" /></div>;
 

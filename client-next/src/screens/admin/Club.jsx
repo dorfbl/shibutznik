@@ -27,7 +27,10 @@ function Subscription() {
   const sub = admin.subscription;
   const [dates, setDates] = useState(sub?.match_dates || []);
   const [price, setPrice] = useState(sub?.price_per_match || 39);
-  useEffect(() => { setDates(sub?.match_dates || []); setPrice(sub?.price_per_match || 39); }, [sub?.id, sub?.match_dates, sub?.price_per_match]);
+  // Re-seed only when the stored values really change (by value, not by
+  // object identity), so a background refresh never wipes unsaved edits.
+  const storedDates = JSON.stringify(sub?.match_dates || []);
+  useEffect(() => { setDates(JSON.parse(storedDates)); setPrice(sub?.price_per_match || 39); }, [sub?.id, storedDates, sub?.price_per_match]);
   const next = nextMonth(admin.subscriptions);
   const anyPaid = sub?.signups?.some((s) => s.paid);
 

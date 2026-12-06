@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
-import { Home, Shirt as ShirtIcon, Radio, Trophy, Gauge, Bell, Building2 } from "lucide-react";
+import { Home, Shirt as ShirtIcon, Radio, Trophy, Gauge, Bell, Building2, WifiOff } from "lucide-react";
 import "./styles.css";
 import { AppProvider, haptic, useApp } from "./lib/store.jsx";
 import { Stadium, Layers, Logo, Avatar } from "./ui/kit.jsx";
@@ -15,12 +15,13 @@ import { InboxSheet, useTodos } from "./screens/Inbox.jsx";
 import { AdminScreen } from "./screens/admin/Admin.jsx";
 import { PlatformScreen } from "./screens/Platform.jsx";
 import { findAssignment, liveOpen } from "./lib/rules.js";
+import { onTabBack, pushTab, replaceTab } from "./lib/backstack.js";
 
 const IDLE_MS = 60 * 60 * 1000;
 
 function Shell() {
-  const { session, data, loading, isStaff } = useApp();
-  const [tab, setTab] = useState(() => {
+  const { session, data, loading, isStaff, online } = useApp();
+  const [tab, setTabState] = useState(() => {
     // Fresh launch or an hour idle: staff land on match control, players at home.
     const last = Number(localStorage.getItem("sq:active")) || 0;
     const fresh = !sessionStorage.getItem("sq:launched");
@@ -28,6 +29,15 @@ function Shell() {
     if (fresh || Date.now() - last > IDLE_MS) return "__auto";
     return localStorage.getItem("sq:tab") || "home";
   });
+  // Every tab change the user makes gets a history entry, so the phone's
+  // Back button returns to the previous tab instead of leaving the app.
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const setTab = (next) => {
+    if (next !== tabRef.current && next !== "__auto") pushTab(next);
+    setTabState(next);
+  };
+  useEffect(() => onTabBack((state) => setTabState(state?.tab || "home")), []);
   const [profileOpen, setProfileOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const todos = useTodos({ goTab: (t) => { setInboxOpen(false); setTab(t); } });
@@ -39,10 +49,13 @@ function Shell() {
     return () => ["pointerdown", "keydown"].forEach((e) => window.removeEventListener(e, mark));
   }, []);
   useEffect(() => { if (tab !== "__auto") localStorage.setItem("sq:tab", tab); window.scrollTo({ top: 0 }); }, [tab]);
+  // Corrections (first launch, lost permission) replace the entry, they aren't steps to go back to.
   useEffect(() => {
-    if (tab === "__auto" && data) setTab(data.user?.role === "admin" ? "admin" : "home");
-    if (data && tab === "admin" && !isStaff) setTab("home");
-    if (data && tab === "platform" && !data.user?.is_platform_admin) setTab("home");
+    const fix = (next) => { replaceTab(next); setTabState(next); };
+    if (tab === "__auto" && data) fix(data.user?.role === "admin" ? "admin" : "home");
+    else if (data && tab === "admin" && !isStaff) fix("home");
+    else if (data && tab === "platform" && !data.user?.is_platform_admin) fix("home");
+    else if (tab !== "__auto" && history.state?.tab === undefined) replaceTab(tab);
   }, [tab, data, isStaff]);
 
   if (!session?.token) return <AuthScreen />;
@@ -65,6 +78,7 @@ function Shell() {
 
   return (
     <div className={`app ${current === "admin" || current === "platform" ? "wide" : ""}`}>
+      {!online && <div className="offline-bar" role="status"><WifiOff size={16} /> אין חיבור לאינטרנט — מוצג המידע האחרון שנטען</div>}
       <header className="topbar">
         <button className="me-btn" onClick={() => setProfileOpen(true)} aria-label="הפרופיל שלי">
           <Avatar src={user.avatar_url} name={user.full_name} />

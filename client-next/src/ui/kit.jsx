@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useMotionValue, useTransform, animate, useDrag
 import confetti from "canvas-confetti";
 import { Check, ChevronLeft, Goal as GoalIcon, Loader2, X, AlertTriangle } from "lucide-react";
 import { haptic, useApp } from "../lib/store.jsx";
+import { openSheet } from "../lib/backstack.js";
 
 /* ─── Atmosphere ─── */
 export function Stadium() {
@@ -130,20 +131,16 @@ export function Ball({ size = 30 }) {
 /* ─── Bottom sheet ─── */
 export function Sheet({ open, onClose, title, kicker, children, full = false, actions }) {
   const controls = useDragControls();
+  const ref = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const titleId = useId();
+  // History, Back button, Escape, focus and the inert background are owned
+  // by one shared stack (lib/backstack.js), so nested sheets can never close
+  // each other and Back closes only the topmost one.
   useEffect(() => {
     if (!open) return undefined;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    // The phone's back button closes the sheet instead of leaving the app.
-    history.pushState({ sheet: true }, "");
-    const onPop = () => onClose?.();
-    window.addEventListener("popstate", onPop);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener("popstate", onPop);
-      if (history.state?.sheet) history.back();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return openSheet({ close: () => closeRef.current?.(), node: () => ref.current });
   }, [open]);
   // Portaled to <body>: an animated ancestor (transform/filter) would
   // otherwise trap position:fixed and clip the sheet under the dock.
@@ -153,9 +150,13 @@ export function Sheet({ open, onClose, title, kicker, children, full = false, ac
         <>
           <motion.div className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.section
+            ref={ref}
             className={`sheet ${full ? "full" : ""}`}
             role="dialog"
             aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
+            aria-label={title ? undefined : kicker || "חלון"}
+            tabIndex={-1}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
@@ -171,7 +172,7 @@ export function Sheet({ open, onClose, title, kicker, children, full = false, ac
             <div className="sheet-head" onPointerDown={(e) => { if (!e.target.closest("button")) controls.start(e); }} style={{ touchAction: "none" }}>
               <div className="grow">
                 {kicker && <div className="kicker">{kicker}</div>}
-                {title && <h2 className="title md">{title}</h2>}
+                {title && <h2 className="title md" id={titleId}>{title}</h2>}
               </div>
               {actions}
               <button className="round-btn" onClick={onClose} aria-label="סגירה"><X size={20} /></button>
