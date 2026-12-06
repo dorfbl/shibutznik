@@ -1,0 +1,218 @@
+{
+  "date": "6 Dec 2026",
+  "lede": "A second, independent pass over /next/. It uses a fresh club (2 admins, an assistant, 8 monthly members, 16 one-time players), runs several rounds and two subscription months, uses two to three real browser sessions at once for races, and simulates network failures. It looks only for problems the first report did not list. Every business operation was read back from the API to check what was actually saved.",
+  "uxOverall": "2.6 / 5",
+  "verdict": [
+    "<b>The happy path is pleasant; everything around it is fragile.</b> A player registering, scoring or checking the table gets a fast, clear, even delightful flow. What surrounds it is where it breaks: a second phone, a second admin, a date change, a late cancellation, a new month.",
+    "<b>Money and results are not protected against races.</b> One credit paid for two rounds. Two phones starting the same game created two games. A goal tapped on a screen a few seconds out of date was saved to the previous game. The last-seat race itself held: exactly 15 seats.",
+    "<b>The app changes people's situation without telling them.</b> A player promoted from standby, a postponed round, members downgraded by a new month, a team that went short after lineups: none of these produces a message for the person affected. Admins work from screens that never refresh on their own.",
+    "<b>Assistants are effectively full admins.</b> The server accepts round deletion and credit grants from the 'עוזר' role.",
+    "<b>Safety is inverted.</b> Forward steps (publish, finish) need a full swipe, but unpublishing a round, un-marking a payment and deleting a goal are a single unconfirmed tap.",
+    "Pass rate is not the measure here: 21 of 48 scenarios pass and 27 fail, and every failure is an open finding or a broken business state (no test errors). 76 of 102 business-state checks held. The UX score below is judged separately, because a flow that completes can still leave the wrong state or a confused person."
+  ],
+  "backlog": [
+    {
+      "do": "Make registration, credits and live scoring safe under concurrency: atomic credit decrement, one open game per pitch, reject goals for a game that isn't the latest",
+      "ids": "N-G04 · N-E01 · N-E02",
+      "effort": "M (server only)",
+      "why": "Silent data corruption in money and standings; nobody notices until there's a dispute."
+    },
+    {
+      "do": "Split permissions: assistants keep results/teams; money, deletes, subscriptions and settings need a full admin (server + hide controls)",
+      "ids": "N-H02",
+      "effort": "S–M",
+      "why": "One helper account can wipe a round or hand out free games."
+    },
+    {
+      "do": "Tell people when their state changes: inbox entry (and optional push) on standby promotion, postponement, membership downgrade",
+      "ids": "N-C02 · N-D01 · N-G03",
+      "effort": "M",
+      "why": "Unpaid held seats, no-shows on the old date, angry members."
+    },
+    {
+      "do": "After lineups are published: show the short-team alert with 'replace from standby', fix the cancel copy, block self-cancel once games started",
+      "ids": "N-D04 · N-D03 · N-E03",
+      "effort": "S",
+      "why": "Matches starting 4 v 5 while a standby player waits at home."
+    },
+    {
+      "do": "Concurrency between admins: send only changed fields + version check; auto-refresh admin data every ~10s and on focus",
+      "ids": "N-B03 · N-B04",
+      "effort": "M",
+      "why": "Venue/time edits reverted silently; two organisers acting on different truths."
+    },
+    {
+      "do": "Subscription month: list who will be downgraded before publishing, never downgrade admins, show the payment link immediately, confirm un-pay",
+      "ids": "N-G03 · N-G01 · N-G02",
+      "effort": "S–M",
+      "why": "Monthly revenue flow; every month repeats the pain."
+    },
+    {
+      "do": "Cancellation review: show paid/unpaid on the card, auto-close unpaid ones, explain money in the player's confirm, show credit use on the ticket",
+      "ids": "N-C01 · N-C03 · N-C04",
+      "effort": "S",
+      "why": "Credits given for unpaid seats; repeated payment questions."
+    },
+    {
+      "do": "Results integrity: swipe-confirm for reopening, ask 'who scored' when bumping a score, keep last published table visible",
+      "ids": "N-F01 · N-F02 · N-F03",
+      "effort": "S–M",
+      "why": "Scorer table vs standings mismatch; empty Table tab all week."
+    },
+    {
+      "do": "Round setup: open registration from the new-round sheet with one push question; invite link in the players panel; 're-confirm after postponement' action",
+      "ids": "N-A01 · N-A02 · N-D02",
+      "effort": "M–L",
+      "why": "First-time admins announce rounds nobody can join; rain weeks have no reliable roster."
+    },
+    {
+      "do": "Navigation and accessibility: history entries per tab, sheets as real dialogs (focus, Escape, trap)",
+      "ids": "N-I04 · N-J01",
+      "effort": "M",
+      "why": "Android back closes the app; keyboard/screen-reader users get lost."
+    },
+    {
+      "do": "Error copy: friendly Hebrew fallback for 5xx/offline, 'session expired' message with phone kept",
+      "ids": "N-I01 · N-I02 · N-I03",
+      "effort": "S",
+      "why": "Cheap, removes confusion."
+    },
+    {
+      "do": "Tablet/desktop layout for admins (side rail, team builder in columns)",
+      "ids": "N-K01",
+      "effort": "L",
+      "why": "Nice to have; admins mostly on phones."
+    }
+  ],
+  "ux": [
+    {
+      "dim": "Discoverability of the primary action",
+      "score": 2,
+      "text": "Players: excellent; the ticket's swipe is the obvious next step. Admins: the next step is usually below the fold (opening registration needed 4 scrolls), registration starts closed without saying so, and the invite link is 4 taps deep in settings."
+    },
+    {
+      "dim": "Feedback after success / failure",
+      "score": 3,
+      "text": "Successes are celebrated well (toasts, 'GOAL!', confetti). Failures are generic or raw ('Internal Server Error'), and changes made by someone else (promotion, postponement, downgrade) give the affected person no feedback at all."
+    },
+    {
+      "dim": "Recovery from mistakes",
+      "score": 2,
+      "text": "No undo anywhere. Reversing a publish, un-marking a payment and deleting a goal are single taps with no confirm, while harmless forward steps require a swipe. A wrong goal on a stale screen can't be noticed in the UI."
+    },
+    {
+      "dim": "Consistency between screens",
+      "score": 2,
+      "text": "Three confirmation styles (swipe, two-button sheet, native confirm). Cancel copy promises auto-replacement that only happens before lineups. 'מחזור' is called round/fixture/game in different places; 'עוזר' sounds harmless but is nearly an admin."
+    },
+    {
+      "dim": "Information hierarchy",
+      "score": 3,
+      "text": "The player ticket is a model: status, path, seat, action. The admin round card stacks switches, counters, buttons and the stage action at the same weight; alerts sit in a second column that is below the stage on a phone."
+    },
+    {
+      "dim": "Clarity of Hebrew labels and messages",
+      "score": 3,
+      "text": "Warm and short in most places. Misleading in key moments (cancel after lineups), missing context (cancellation card without payment state), and raw keys/English leak into the log and errors."
+    },
+    {
+      "dim": "Cognitive load",
+      "score": 2,
+      "text": "Low for players. High for admins: they must remember who paid when reviewing cancellations, open the team builder to discover short teams, track membership changes after a month rollover, and reload to see what a co-admin did."
+    },
+    {
+      "dim": "One-handed mobile use",
+      "score": 3,
+      "text": "Dock, swipes and goal pad are thumb-friendly. Sheet close buttons and headers sit at the top-left corner; admin chips are 32–38px; the stage swipe is often under the dock and needs a scroll first."
+    },
+    {
+      "dim": "Efficiency (taps & steps)",
+      "score": 3,
+      "text": "Player flows are 1–2 actions. Admin 'open a round and let people register' is 6 taps + 3 fields + 2 push prompts + 4 scrolls; postponing is 4 steps but then offers no reliable way to inform anyone."
+    },
+    {
+      "dim": "Trust & state transparency",
+      "score": 2,
+      "text": "Players can't see how they paid (credit vs money), whether a round moved, or that they got a seat. Admins see stale queues. This is the dimension most likely to generate WhatsApp traffic."
+    }
+  ],
+  "metricNotes": {
+    "Admin · open first round + registration": "Too long for the most frequent admin job; two push prompts per round; switches below the fold.",
+    "Admin · find & copy the invite link": "4 taps and a scroll; should be 1 from the players panel.",
+    "Player · cancel attendance with reason": "Good length; copy is the problem (see N-C03, N-D03).",
+    "Admin · postpone a round (rain)": "Fast to change, but nothing informs players (N-D01) and no re-confirm (N-D02).",
+    "Admin · close the round (finish → publish)": "Two swipes, clear, but the second swipe sits under the dock (scroll needed).",
+    "Admin · open the next round (from a closed one)": "Doesn't copy last round's settings (registration closed again, price/place retyped).",
+    "Admin · prepare & publish a subscription month": "Quick; the confirm hides who will be downgraded (N-G03).",
+    "Member · join the monthly subscription": "One swipe, but then a dead end: no way to pay (N-G01).",
+    "Admin · approve one subscription payment": "One tap; equally one tap to undo by accident (N-G02)."
+  },
+  "fileArea": {
+    "a01-first-admin.spec.js": "First-time admin",
+    "a02-concurrency.spec.js": "Concurrency",
+    "a03-cancel-credits.spec.js": "Cancellations & credits",
+    "a04-postpone.spec.js": "Postponement",
+    "a05-live-concurrent.spec.js": "Live, many phones",
+    "a06-reopen.spec.js": "Reopen & next round",
+    "a07-subscriptions-credits.spec.js": "Subscriptions & credits",
+    "a08-assistant.spec.js": "Assistant admin",
+    "a09-resilience.spec.js": "Resilience",
+    "a10-keyboard.spec.js": "Keyboard & a11y",
+    "a11-responsive.spec.js": "Layout 360→1920",
+    "x-browser.spec.js": "Cross-browser"
+  },
+  "untested": [
+    [
+      "Cross-browser",
+      "WebKit (Safari engine) — whole journey",
+      "Blocked: this server lacks WebKit's system libraries (needs sudo apt). Firefox and Chromium ran."
+    ],
+    [
+      "Notifications",
+      "Real push delivery and tap-through",
+      "Not run by design: push keys disabled so no real notifications are sent."
+    ],
+    [
+      "Payments",
+      "Paying through the real payment links",
+      "Not run by design: links point to example.test."
+    ],
+    [
+      "Devices",
+      "Real iPhone / Android: PWA install, haptics, whistle sound, iOS background kill",
+      "Needs physical devices."
+    ],
+    [
+      "Accessibility",
+      "VoiceOver / TalkBack walk-through",
+      "Only automated proxies (axe, focus, keyboard) were run."
+    ],
+    [
+      "Network",
+      "Slow 3G for static assets (fonts, 160 KB bundle)",
+      "Only API latency and offline were simulated."
+    ],
+    [
+      "Profile",
+      "Avatar upload and crop",
+      "Not covered in this pass."
+    ],
+    [
+      "Platform",
+      "Multi-club platform admin (create club, assign admin)",
+      "Not covered in this pass."
+    ],
+    [
+      "Notifications",
+      "Scheduled notification firing at the scheduled time",
+      "Would need clock control on the server."
+    ]
+  ],
+  "method": [
+    "Separate Playwright config (<code>playwright.audit.config.js</code>) with its own API (port 3991), client (4217) and seeded club in the <b>test</b> database; push keys blanked; payment links fake. No application code was changed.",
+    "Personas: first-time admin, experienced admin, second admin, assistant (עוזר), monthly member, one-time player, standby player, players on the same pitch. Concurrency used 2–3 independent browser sessions acting at the same moment.",
+    "Each important operation was followed by a read-back of the stored state (the business-state table). Findings are recorded only when the run observes them; screenshots are from the run.",
+    "Workflow efficiency counts every tap, typed field and swipe, and adds a 'scroll' whenever the control was below the fold or under the dock when needed.",
+    "Re-run: <code>npx playwright test -c playwright.audit.config.js</code> then <code>node e2e/audit2/build-report.mjs</code>. All scenarios are saved as regression tests in <code>e2e/audit2/</code>; failing assertions are left failing."
+  ]
+}

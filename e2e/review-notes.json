@@ -1,0 +1,284 @@
+{
+  "date": "6 Dec 2026",
+  "lede": "Every flow of the new /next/ client was driven end-to-end in a phone browser against a fresh test club: joining, building and rescheduling a fixture, registration and the waiting list, the admin queue, the team builder, live scoring with penalties, results and standouts, players admin, subscriptions with rain days, notifications and settings. Each main screen was also audited at 320, 375, 390 and 430px in both themes.",
+  "verdict": [
+    "The core match-day loop works: players register, pay, get placed and score; admins build, publish and close a round. The swipe-to-commit pattern keeps big actions safe, and a half swipe snaps back without doing anything.",
+    "Two bugs make admin work feel unreliable and should be fixed before switching the main address to the new app. Fix these first:"
+  ],
+  "fixFirst": [
+    "<b>Sheets close each other.</b> Any confirm or picker opened from inside a sheet also closes the parent when it closes, and the rain push-offer closes itself. One fix in <code>Sheet</code> (kit.jsx) repairs about six flows.",
+    "<b>“Move to standby” doesn't stick</b> for members and players who already paid. The next admin load puts them back on the pitch.",
+    "<b>Live screen is wider than the phone</b> below 390px (iPhone SE/mini, small Androids): the clock row pushes the page sideways."
+  ],
+  "findings": [
+    {
+      "area": "All sheets",
+      "severity": "high",
+      "title": "Closing a sheet also closes the next or parent sheet",
+      "detail": "Each sheet pushes a history entry so the phone's back button closes it. On close it calls history.back(); the popstate arrives a moment later and is caught by whichever sheet is listening by then. Seen in the run: the rain push-offer closes itself; after 'לא צריך' on a payment-link push the whole queue closes; adding a player, removing with a reason, picking a team colour and editing a game all close the parent sheet. Admins lose their place after almost every confirm.",
+      "fix": "Keep one sheet stack. When a sheet closes from the UI, mark the history.back() it triggers so the popstate is ignored (or pop only when the top history entry belongs to that sheet). Only a real back-button press should close the top sheet.",
+      "where": "client-next/src/ui/kit.jsx · Sheet() useEffect",
+      "shot": "shots/04-link-push-offer.png"
+    },
+    {
+      "area": "Queue",
+      "severity": "high",
+      "title": "“Move to standby” is undone on the next load for members and paid players",
+      "detail": "The admin sees 'הועבר להמתנה', but GET /api/admin runs the queue rebalance on every load. A member counts as paid, and paid standby players fill free seats first, so the player goes straight back on the pitch. The button does nothing for exactly the players an admin is most likely to bench.",
+      "fix": "Don't rebalance on a read. Or mark admin-benched registrations so the automatic promotion skips them until the admin promotes them.",
+      "where": "server/index.js:888 (GET /api/admin → rebalanceRegistrationQueue) · :2198 standby endpoint"
+    },
+    {
+      "area": "Live",
+      "severity": "high",
+      "title": "Live screen scrolls sideways below 390px",
+      "detail": "The match-clock row (reset button + 150px start button + minutes stepper) is 385px wide. At 320 and 375px the whole Live screen gets horizontal scroll, on the screen players use with one hand at the pitch side.",
+      "fix": "Let the clock row wrap, or drop the start button's min-width under 390px and move the minutes stepper under the clock.",
+      "where": "client-next/src/screens/Live.jsx · MatchClock",
+      "shot": "shots/audit-live-320-night.png"
+    },
+    {
+      "area": "Team builder",
+      "severity": "medium",
+      "title": "Re-balancing spreads players thinly over every open pitch",
+      "detail": "With a second pitch open and 16 seated players, 'איזון' produced teams of 3/3/3 on one pitch and 2/2/2 on the other. There is no warning that pitch 2 can't be filled.",
+      "fix": "Fill pitches in order to capacity. Or warn before balancing when seated players are fewer than the open pitches can hold, and offer to close the empty pitch.",
+      "where": "server autobalance · Teams.jsx 'איזון'"
+    },
+    {
+      "area": "Admin round",
+      "severity": "medium",
+      "title": "The stage's main action is below the fold on a phone",
+      "detail": "In the registration stage the 'build teams' swipe sits under three toggles, three counters and a queue button. On an iPhone 13 it's hidden behind the dock until you scroll. The admin's one next step should be the first thing visible.",
+      "fix": "Put the stage's primary swipe directly under the stage title, or collapse the registration switches into a summary row ('Members ✓ · One-timers ✓ · Roster public').",
+      "where": "client-next/src/screens/admin/Admin.jsx · Stages"
+    },
+    {
+      "area": "Performance",
+      "severity": "low",
+      "title": "Players download the whole admin app",
+      "detail": "The client is one 530 KB bundle (160 KB gzipped). The admin screens (queue, team builder, results, players, club) ship to every player.",
+      "fix": "Lazy-load screens/admin/* with React.lazy so players fetch it only when they open the admin tab.",
+      "where": "client-next/src/main.jsx"
+    },
+    {
+      "area": "Live",
+      "severity": "low",
+      "title": "Whistle and horn sounds load from the classic app's files",
+      "detail": "The match clock fetches '/final whistle.mp3' and '/nba-horn.mp3' from the site root, which is the classic app. If the classic app is removed after switching over, the clock goes silent with no error.",
+      "fix": "Copy both files into client-next/public and load them from /next/.",
+      "where": "client-next/src/screens/Live.jsx · unlockAudio()"
+    },
+    {
+      "area": "Accessibility",
+      "severity": "medium",
+      "title": "Day theme: lime accent text fails contrast",
+      "detail": "axe flagged 26 elements on 5 screens in day mode, led by the 'SQUADIO' kicker above the club name. The lime accent is legible on the night background but drops below WCAG AA 4.5:1 on the light one — exactly the mode meant for bright sunlight at the pitch.",
+      "fix": "Give day mode a darker accent for text (e.g. a deep green) and keep the bright lime for fills and the swipe track only.",
+      "where": "client-next/src/styles.css · [data-theme=day] tokens",
+      "shot": "shots/audit-home-390-day.png"
+    },
+    {
+      "area": "Accessibility",
+      "severity": "low",
+      "title": "Subscription 'paid' switch has no name",
+      "detail": "Each signup row's paid toggle renders as an unlabeled switch (axe: button-name, critical). Screen readers announce 'switch, off' with no player name.",
+      "fix": "Pass a label (e.g. `שולם · ${name}`) or aria-label to the Toggle.",
+      "where": "client-next/src/screens/admin/Club.jsx · signups list"
+    },
+    {
+      "area": "Ergonomics",
+      "severity": "low",
+      "title": "Small tap targets in admin settings and filters",
+      "detail": "Question-manager buttons (up/down/hide/delete) are 32px tall, the 'back to this stage' button is 32px, and filter/template chips are 38px. Apple and Google recommend at least 44–48px for thumbs.",
+      "fix": "Raise .btn.xs and chips to a 44px hit area (padding or an ::after hit-box) without changing their look."
+    }
+  ],
+  "suppress": [],
+  "strengths": [
+    [
+      "Swipe-to-commit is safe",
+      "Autobalance, publish, finish, publish results and deletes all need a full drag. A half swipe snaps back and changes nothing (tested)."
+    ],
+    [
+      "Registration states read clearly",
+      "The ticket's path (נרשמת → תשלום → מאושר), the seat ring and '#2 בתור ההמתנה' always matched the server state in every scenario."
+    ],
+    [
+      "Team builder by tapping works",
+      "Tap a player, then tap a player, a team or the bench. Swaps and bench moves all persisted. Strength chips updated live."
+    ],
+    [
+      "Live scoring is quick",
+      "A goal with an assist takes three taps. Own goals are credited to the right side. A level score brings up the penalties picker, and deleting the deciding goal clears the shoot-out winner."
+    ],
+    [
+      "Standings fit small screens",
+      "The table, podium and games list fit at 320px with no sideways scroll, in both themes."
+    ],
+    [
+      "State survives reloads",
+      "The match clock keeps running across a reload, and the theme choice and last tab are remembered."
+    ],
+    [
+      "Clear rules in forms",
+      "Phone fields accept digits only and flag landlines. Payment links reject http://. Standouts require exactly 5, and the save stays disabled until then."
+    ]
+  ],
+  "gallery": [
+    [
+      "shots/01-login.png",
+      "Login · validation"
+    ],
+    [
+      "shots/01-join.png",
+      "Invite link · step 1"
+    ],
+    [
+      "shots/09-join-questions.png",
+      "Invite link · questionnaire"
+    ],
+    [
+      "shots/01-admin-join-alert.png",
+      "Admin alerts · join request"
+    ],
+    [
+      "shots/02-new-fixture-sheet.png",
+      "New fixture sheet"
+    ],
+    [
+      "shots/02-stage-track.png",
+      "Stage track · registration"
+    ],
+    [
+      "shots/03-ticket-open.png",
+      "Player ticket · swipe to register"
+    ],
+    [
+      "shots/03-celebrate-seat.png",
+      "'יש מקום!' celebration"
+    ],
+    [
+      "shots/03-payment-pending.png",
+      "Seat held · pay next"
+    ],
+    [
+      "shots/03-standby-position.png",
+      "Waiting list position"
+    ],
+    [
+      "shots/03-cancel-sheet.png",
+      "Cancel with reason"
+    ],
+    [
+      "shots/03-payment-card.png",
+      "Payment card"
+    ],
+    [
+      "shots/04-queue.png",
+      "Admin queue"
+    ],
+    [
+      "shots/04-replace-pick.png",
+      "Replace with standby"
+    ],
+    [
+      "shots/05-builder.png",
+      "Team builder"
+    ],
+    [
+      "shots/05-picked.png",
+      "Player picked · tap to swap"
+    ],
+    [
+      "shots/05-palette.png",
+      "Team colour palette"
+    ],
+    [
+      "shots/05-published-offer.png",
+      "Lineups published · push offer"
+    ],
+    [
+      "shots/05-my-team.png",
+      "Player · my team today"
+    ],
+    [
+      "shots/06-new-game.png",
+      "Live · pick two teams"
+    ],
+    [
+      "shots/06-goal-scorer.png",
+      "Live · who scored?"
+    ],
+    [
+      "shots/06-goal-celebrate.png",
+      "GOAL! celebration"
+    ],
+    [
+      "shots/06-penalties.png",
+      "Tie · penalties picker"
+    ],
+    [
+      "shots/07-add-game.png",
+      "Admin · add game manually"
+    ],
+    [
+      "shots/07-standouts.png",
+      "Standouts · pick 5"
+    ],
+    [
+      "shots/07-published.png",
+      "Results published"
+    ],
+    [
+      "shots/07-stats.png",
+      "Player · standings"
+    ],
+    [
+      "shots/08-player-sheet.png",
+      "Player sheet · ratings"
+    ],
+    [
+      "shots/09-sub-days.png",
+      "Subscription · match days"
+    ],
+    [
+      "shots/09-rain-credit.png",
+      "Rain day · credit"
+    ],
+    [
+      "shots/09-push-compose.png",
+      "Compose notification"
+    ],
+    [
+      "shots/09-settings.png",
+      "Settings · questionnaire"
+    ],
+    [
+      "shots/audit-home-390-day.png",
+      "Day theme · home"
+    ],
+    [
+      "shots/audit-live-320-night.png",
+      "Live @320px (overflow)"
+    ]
+  ],
+  "howto": [
+    [
+      "Run everything",
+      "<code>npx playwright test</code> starts a private API on the test database and the /next/ dev server, seeds a fresh club, and runs the 10 suites on an iPhone 13 profile. About 8 minutes. DB credentials come from <code>e2e/.env.e2e</code> (gitignored); production is refused."
+    ],
+    [
+      "See traces and the HTML report",
+      "<code>npx playwright show-report e2e/html-report</code>. Failed tests keep a trace, video and screenshot."
+    ],
+    [
+      "Rebuild this page",
+      "<code>node e2e/build-report.mjs</code> → <code>e2e/report/ux-report.html</code>"
+    ],
+    [
+      "Playwright Test Agents",
+      "The planner, generator and healer agents are in <code>.claude/agents/</code> with their MCP server in <code>.mcp.json</code>. Restart Claude Code and approve the <code>playwright-test</code> server, then ask the planner to explore a flow and write a plan to <code>specs/</code>, the generator to turn it into a test, and the healer to fix failing tests. They start from <code>e2e/tests/seed.spec.ts</code>, which logs in as the test club's admin."
+    ]
+  ]
+}
