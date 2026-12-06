@@ -42,12 +42,17 @@ test("a half-hearted swipe snaps back and registers nothing", async ({ page }) =
 test("first member to register (pitch not full yet) lands on standby", async ({ page }) => {
   await login(page, P(0).phone);
   await swipe(page, ticket(page));
-  await toast(page, "רשימת ההמתנה");
-  await expect(ticket(page)).toContainText("ברשימת ההמתנה");
+  // Remediated (A1-13): the rule is unchanged (standby until 15 register),
+  // but the player is told "registered — the pitch opens at 15 (1/15)",
+  // not that they're on a waiting list.
+  await toast(page, "נרשמת!");
+  const text = await ticket(page).innerText();
   await shot(page, "03-first-on-standby");
   expect((await regOf(0)).status).toBe("standby");
-  finding("Registration", "medium", "The first registrants are told they're on the waiting list",
+  if (/ברשימת ההמתנה|בתור ההמתנה/.test(text)) finding("Registration", "medium", "The first registrants are told they're on the waiting list",
     "Until 15 players register no pitch exists, so the 1st–14th players see 'נרשמת! אתה ברשימת ההמתנה' — even monthly members. Correct per the rules, but it reads like they didn't get in. Suggest wording such as 'נרשמת · ממתינים למגרש מלא (x/15)'.", "shots/03-first-on-standby.png");
+  await expect(ticket(page)).toContainText("המגרש נפתח כשיהיו 15 נרשמים");
+  expect(text).not.toMatch(/ברשימת ההמתנה|בתור ההמתנה/);
 });
 
 test("15th registrant opens the pitch: one-timer gets 'יש מקום!' and the payment step", async ({ page }) => {

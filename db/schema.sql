@@ -120,7 +120,13 @@ CREATE TABLE matches (
   public_show_standby BOOLEAN NOT NULL DEFAULT true,
   public_show_teams BOOLEAN NOT NULL DEFAULT true,
   banner TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Before the last postponement, and the reconfirmation deadline (see 020).
+  previous_match_date DATE,
+  previous_starts_at TIME,
+  previous_location TEXT,
+  rescheduled_at TIMESTAMPTZ,
+  reconfirm_deadline TIMESTAMPTZ
 );
 
 CREATE TABLE registrations (
@@ -136,6 +142,10 @@ CREATE TABLE registrations (
   payment_link_sent_at TIMESTAMPTZ,
   -- An admin parked this player on standby (see 019): the queue never re-seats it.
   held_on_standby BOOLEAN NOT NULL DEFAULT false,
+  -- Paid with a credit rather than money (see 020).
+  paid_with_credit BOOLEAN NOT NULL DEFAULT false,
+  -- After a postponement with reconfirmation: pending/confirmed/declined (see 020).
+  reconfirm_state TEXT CONSTRAINT registrations_reconfirm_state_check CHECK (reconfirm_state IN ('pending', 'confirmed', 'declined')),
   UNIQUE (org_id, match_id, player_id)
 );
 
@@ -294,7 +304,10 @@ CREATE TABLE notification_log (
   recipient_count  INTEGER NOT NULL DEFAULT 0,
   sent_count       INTEGER NOT NULL DEFAULT 0,
   failed_count     INTEGER NOT NULL DEFAULT 0,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- System notifications: what it's about (promotion, postponed, ...) and the round (see 020).
+  kind             TEXT,
+  match_id         UUID REFERENCES matches(id) ON DELETE SET NULL
 );
 
 -- Exactly who got a given notification, so a player has somewhere in the

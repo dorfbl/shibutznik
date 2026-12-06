@@ -69,21 +69,26 @@ test("Back closes only the topmost sheet, then walks back through tabs (N-I04)",
   state("R02 still inside the app after Back", true, page.url().includes("/next"));
 });
 
-test("postponing: the push offer after saving the new date stays open until answered (A1-12)", async ({ page }) => {
+test("postponing: the sheet opened right after another closes stays open until answered (A1-12)", async ({ page }) => {
+  // Batch 3 moved date changes of rounds with registrants into the postpone
+  // sheet (D4). The A1-12 pattern — a sheet opened as the previous one
+  // closes — is now edit sheet → postpone sheet.
   const m = await activeRound("2027-09-19");
   await adminHome(page);
   await page.getByRole("button", { name: "עריכת מחזור" }).click();
-  await sheet(page).getByLabel("תאריך").fill("2027-09-20");
-  await sheet(page).getByRole("button", { name: "שמירה" }).click();
-  const offer = page.locator(".sheet", { hasText: "לשלוח פוש?" });
-  await expect(offer).toBeVisible();
+  await sheet(page).getByText("שינוי מועד או מקום נעשה דרך").click();
+  const pp = page.locator(".sheet", { hasText: "תאריך חדש" });
+  await expect(pp).toBeVisible();
   await page.waitForTimeout(1500);
-  state("R02 push offer still open 1.5 s after it appeared", true, await offer.isVisible());
-  await offer.getByRole("button", { name: "לא עכשיו" }).click();
+  state("R02 postpone sheet still open 1.5 s after the edit sheet closed", true, await pp.isVisible());
+  await pp.getByLabel("תאריך חדש").fill("2027-09-20");
+  await pp.getByRole("switch").filter({ hasText: "לבקש אישור הגעה מחדש" }).click(); // plain move, no reconfirmation
+  await pp.getByRole("button", { name: "דחיית המחזור" }).click();
+  await toast(page, "המחזור נדחה");
   await page.waitForTimeout(600);
-  state("R02 answering the offer closes it, no sheet left", 0, await page.locator(".sheet").count());
+  state("R02 after saving no sheet is left open", 0, await page.locator(".sheet").count());
   const saved = (await bundle(m.id)).match;
-  state("R02 new date saved", "2027-09-20", String(saved.match_date).slice(0, 10) === "2027-09-20" || new Date(saved.match_date).getDate() === 20 ? "2027-09-20" : String(saved.match_date));
+  state("R02 new date saved", "2027-09-20", new Date(saved.match_date).getDate() === 20 ? "2027-09-20" : String(saved.match_date));
 });
 
 test("keyboard: sheets take focus, trap Tab, Escape closes only the top one, focus returns (N-J01)", async ({ page }) => {
@@ -142,7 +147,9 @@ test("errors: 500 and offline give Hebrew messages; a failed save keeps the form
   const m = await activeRound("2027-10-10");
   await adminHome(page);
   await page.getByRole("button", { name: "עריכת מחזור" }).click();
-  await sheet(page).getByLabel("מיקום").fill("מגרש חדש R02");
+  // (Batch 3: with players registered, date/time/place go through the
+  // postpone sheet; the banner is still edited here.)
+  await sheet(page).getByLabel("הודעה לשחקנים (באנר)").fill("הודעה חדשה R02");
   await page.route(`**/api/admin/matches/${m.id}`, (route) => (route.request().method() === "PATCH"
     ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) })
     : route.continue()));
@@ -150,8 +157,8 @@ test("errors: 500 and offline give Hebrew messages; a failed save keeps the form
   await page.waitForTimeout(800);
   const msg = (await page.locator(".toasts").innerText()).replace(/\s+/g, " ");
   state("R02 500 → Hebrew message (no raw English)", "Hebrew", /[א-ת]/.test(msg) && !/Internal Server Error/.test(msg) ? "Hebrew" : msg);
-  state("R02 failed save keeps the sheet and the typed value", "open · מגרש חדש R02",
-    `${await sheet(page).count() ? "open" : "closed"} · ${await sheet(page).getByLabel("מיקום").inputValue().catch(() => "-")}`);
+  state("R02 failed save keeps the sheet and the typed value", "open · הודעה חדשה R02",
+    `${await sheet(page).count() ? "open" : "closed"} · ${await sheet(page).getByLabel("הודעה לשחקנים (באנר)").inputValue().catch(() => "-")}`);
   await page.unroute(`**/api/admin/matches/${m.id}`);
   // Offline: bar + message, nothing saved.
   await context.setOffline(true);
@@ -166,7 +173,7 @@ test("errors: 500 and offline give Hebrew messages; a failed save keeps the form
   await page.waitForTimeout(500);
   await sheet(page).getByRole("button", { name: "שמירה" }).click();
   await toast(page, "המחזור עודכן");
-  state("R02 retry after recovery saves the kept value", "מגרש חדש R02", (await bundle(m.id)).match.location);
+  state("R02 retry after recovery saves the kept value", "הודעה חדשה R02", (await bundle(m.id)).match.banner);
 });
 
 test("expired session: back to login, told why, phone kept", async ({ page }) => {

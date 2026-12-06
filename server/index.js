@@ -437,9 +437,21 @@ async function getMatchBundle(matchId, includeRatings = false, orgId = null, vie
         }))
     : null;
 
+  // Counts anyone may see (no names): how full the round is, for "3/15 —
+  // the pitch opens at 15" on the ticket, and whether games have started
+  // (a seated player can't self-cancel after that).
+  const active = registrations.rows.filter((row) => ["attending", "payment_pending", "standby"].includes(row.status));
+  const queue = {
+    registered: active.length,
+    seated: active.filter((row) => row.status !== "standby").length,
+    capacity: Number(match?.teams_per_pitch || 3) * Number(match?.players_per_team || 5)
+  };
+
   return {
     match,
     roster,
+    queue,
+    gamesStarted: games.rows.length > 0,
     // Admins get every registration. A player gets only their OWN row —
     // everyone else's phone, payment and membership state stays off the wire
     // (the public "who's coming" list is `roster` above).
@@ -677,7 +689,7 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
   // So a player has somewhere to see a notification again after tapping
   // the OS push (or if they never enabled push at all).
   const { rows: notifications } = await query(
-    `SELECT n.id, n.title, n.body, n.created_at
+    `SELECT n.id, n.title, n.body, n.created_at, n.kind, n.match_id
      FROM notification_recipients nr
      JOIN notification_log n ON n.id = nr.notification_id
      WHERE nr.player_id = $1
@@ -885,7 +897,8 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
     ? await getMatchById(requestedMatchId, orgId)
     : await getActiveMatch(orgId);
   if (requestedMatchId && !selectedMatch) return res.status(404).json({ error: "מחזור לא נמצא" });
-  if (selectedMatch) await rebalanceRegistrationQueue(selectedMatch.id);
+  // Read-only: loading (or auto-refreshing) admin screens never changes who
+  // holds a seat. The queue is re-derived by the business events themselves.
   const requestedSubscriptionId = _req.query.subscriptionId;
   const [pendingPlayers, payments, cancellations, players, audit, fixtures, pendingJoinRequests, pendingCancellations, pendingPayments, settings, orgRow, registrationQuestions, subscriptions, notifications, scheduledNotifications] = await Promise.all([
     query("SELECT COUNT(*)::int AS count FROM players WHERE org_id = $1 AND status = 'pending'", [orgId]),
@@ -920,9 +933,10 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
     // every fixture — the dashboard count alone gave no way to act on them.
     query(
       `SELECT r.id, r.match_id, r.player_id, r.cancellation_reason, r.requested_at,
+              r.payment_confirmed, r.paid_with_credit, r.reconfirm_state,
               p.full_name AS player_name, p.avatar_url AS player_avatar_url,
-              p.is_monthly_member,
-              m.title AS match_title, m.match_date
+              p.is_monthly_member, p.credits AS player_credits,
+              m.title AS match_title, m.match_date, m.one_time_price, m.status AS match_status
        FROM registrations r
        JOIN players p ON p.id = r.player_id
        JOIN matches m ON m.id = r.match_id
@@ -1237,6 +1251,7 @@ app.post("/api/admin/subscriptions/:id/publish", asyncRoute(async (req, res) => 
      VALUES ($1, $2, 'admin_publish_subscription', 'monthly_subscription', $3, $4)`,
     [orgId, req.user.id, id, JSON.stringify(updated)]
   );
+  await rebalanceOpenRounds(orgId);
   res.json({ subscription: await subscriptionWithSignups(id, orgId), resetCount: resetIds.length });
 }));
 
@@ -1309,6 +1324,7 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
       [orgId, req.user.id, paid ? "admin_mark_signup_paid" : "admin_mark_signup_unpaid", signupId, JSON.stringify({ playerId: before[0].player_id, subId })]
     );
   });
+  await rebalanceOpenRounds(orgId);
   res.json(await subscriptionWithSignups(subId, orgId));
 }));
 
@@ -1448,6 +1464,73 @@ app.post("/api/admin/notifications/preview", asyncRoute(async (req, res) => {
 // the push, logs it, and records exactly who was targeted (notification_recipients
 // covers the WHOLE audience, not just those with a live push subscription,
 // so a player can see it in-app even without push enabled).
+// ---- System notifications (standby promotion, postponement, late cancellation) ----
+// The in-app (inbox) copy is written inside the caller's transaction, so it
+// exists exactly once for every event that actually committed — a retried
+// or concurrent request that changes nothing writes nothing. Push is
+// best-effort and goes out only after the commit (pushRecorded), never
+// inside a transaction, and only when push keys are configured.
+const PUSH_ENABLED = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+const NOTIFICATION_KIND_LABEL = {
+  promotion: "קידום מההמתנה", postponed: "שינוי מועד", late_cancel: "ביטול אחרי פרסום הרכבים",
+  lineup_change: "שינוי בהרכב", reconfirm_declined: "לא מגיע במועד החדש"
+};
+async function recordNotification(db, { orgId, playerIds, title, body, kind, matchId = null, senderId = null, push = true }) {
+  const ids = [...new Set(playerIds.filter(Boolean))];
+  if (!ids.length) return null;
+  const { rows } = await db.query(
+    `INSERT INTO notification_log (org_id, sender_id, title, body, audience_type, audience_label, recipient_count, kind, match_id)
+     VALUES ($1, $2, $3, $4, 'system', $5, $6, $7, $8) RETURNING id`,
+    [orgId, senderId, title, body, NOTIFICATION_KIND_LABEL[kind] || kind, ids.length, kind, matchId]
+  );
+  await db.query(
+    "INSERT INTO notification_recipients (notification_id, player_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+    [rows[0].id, ids]
+  );
+  return push ? { id: rows[0].id, playerIds: ids, title, body } : null;
+}
+async function pushRecorded(list) {
+  if (!PUSH_ENABLED) return;
+  for (const item of (list || []).filter(Boolean)) {
+    try {
+      const { rows: subs } = await query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE player_id = ANY($1::uuid[])", [item.playerIds]);
+      const payload = JSON.stringify({ title: item.title, body: item.body });
+      const results = await Promise.allSettled(subs.map((sub) => webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
+        .catch((error) => {
+          if (error.statusCode === 404 || error.statusCode === 410) return query("DELETE FROM push_subscriptions WHERE id = $1", [sub.id]).then(() => { throw error; });
+          throw error;
+        })));
+      const sent = results.filter((r) => r.status === "fulfilled").length;
+      await query("UPDATE notification_log SET sent_count = $2, failed_count = $3 WHERE id = $1", [item.id, sent, results.length - sent]);
+    } catch (error) {
+      console.error("push failed", error.message);
+    }
+  }
+}
+// Everyone who runs matchday (admins and assistants) — told about late
+// cancellations that leave a published team short.
+async function staffIds(db, orgId) {
+  const { rows } = await db.query("SELECT id FROM players WHERE org_id = $1 AND role IN ('admin', 'stats_admin') AND status = 'active'", [orgId]);
+  return rows.map((row) => row.id);
+}
+const heDate = (value) => {
+  if (!value) return "";
+  const d = value instanceof Date ? value : new Date(value);
+  return `${d.getDate()}.${d.getMonth() + 1}`;
+};
+const heTime = (value) => String(value || "").slice(0, 5);
+
+// The round's row lock. Every operation that decides who holds a seat or a
+// team place (queue rebalance, filling a team from standby, postponement,
+// reconfirmation) takes it first, inside its transaction, so they run one
+// at a time per round in the database itself — not just in this process.
+// NO KEY UPDATE: blocks other seat decisions on the same round, but not
+// inserts that merely reference the round (pitches, registrations).
+async function lockMatch(client, matchId) {
+  const { rows } = await client.query("SELECT * FROM matches WHERE id = $1 FOR NO KEY UPDATE", [matchId]);
+  return rows[0] || null;
+}
+
 async function deliverNotification(orgId, senderId, players, title, body, audienceType, audienceLabel, actionName = "admin_send_notification") {
   const { rows: subs } = await query(
     "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE player_id = ANY($1::uuid[])",
@@ -1922,6 +2005,7 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
      VALUES ($1, 'admin_update_player', 'player', $2, $3, $4)`,
     [orgId, playerId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
   );
+  if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) await rebalanceOpenRounds(orgId);
   res.json(rows[0]);
 }));
 
@@ -2001,13 +2085,17 @@ app.post("/api/admin/players/:playerId/notes", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/admin/matches", asyncRoute(async (req, res) => {
-  const { title, matchDate, startsAt, location, pitchCount, teamsPerPitch, playersPerTeam, oneTimePrice, paymentLink, banner } = req.body;
+  const { title, matchDate, startsAt, location, pitchCount, teamsPerPitch, playersPerTeam, oneTimePrice, paymentLink, banner, membersCanRegister, oneTimersCanRegister } = req.body;
   const orgId = req.user.org_id;
+  // Registration can be opened right away from the creation form (N-A01);
+  // it stays closed unless the admin chose that.
   const { rows } = await query(
-    `INSERT INTO matches (org_id, title, match_date, starts_at, location, approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'draft')
+    `INSERT INTO matches (org_id, title, match_date, starts_at, location, approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner, status,
+       members_can_register, one_timers_can_register)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'draft', $12, $13)
      RETURNING *`,
-    [orgId, title || "מחזור חדש", matchDate, startsAt || "21:30", location || "", Number(pitchCount || 0), teamsPerPitch || 3, playersPerTeam || 5, oneTimePrice || 39, paymentLink || null, banner || null]
+    [orgId, title || "מחזור חדש", matchDate, startsAt || "21:30", location || "", Number(pitchCount || 0), teamsPerPitch || 3, playersPerTeam || 5, oneTimePrice || 39, paymentLink || null, banner || null,
+     membersCanRegister === true, oneTimersCanRegister === true]
   );
   await setupPitches(rows[0].id, rows[0].approved_pitch_count, rows[0].teams_per_pitch, orgId);
   await query(
@@ -2099,7 +2187,14 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
        members_can_register ?? null, one_timers_can_register ?? null, roster_published ?? null,
        approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner, orgId]
     );
-    return { status: 200, before, rows };
+    // Moved by a plain edit (e.g. the classic app): players are still told,
+    // in-app, and the ticket shows what it was. No reconfirmation here —
+    // that is the postpone operation's job.
+    const moved = isoDay(before[0].match_date) !== isoDay(rows[0].match_date)
+      || heTime(before[0].starts_at) !== heTime(rows[0].starts_at)
+      || String(before[0].location || "") !== String(rows[0].location || "");
+    const pushes = moved ? [await recordReschedule(client, before[0], rows[0], { push: false, actorId: req.user.id })] : [];
+    return { status: 200, before, rows, pushes };
   });
   if (outcome.status === 404) return res.status(404).json({ error: "משחק לא נמצא" });
   if (outcome.status === 409) {
@@ -2117,6 +2212,212 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
     [orgId, matchId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
   );
   res.json(await getMatchBundle(matchId, true, orgId));
+}));
+
+// "When/where" of a round in Hebrew, for notices.
+const jerusalemDeadline = (value) => new Intl.DateTimeFormat("he-IL", {
+  timeZone: "Asia/Jerusalem", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit"
+}).format(new Date(value));
+function isoDay(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value.slice(0, 10);
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+const dayLabel = (iso) => { const [, m, d] = String(iso).split("-"); return `${Number(d)}.${Number(m)}`; };
+const whenWhere = (date, time, place) => `${dayLabel(isoDay(date))} ${heTime(time)}${place ? ` · ${place}` : ""}`;
+
+// Date / time / place changed with people registered: remember what it was
+// (shown on every ticket as "היה …") and put a notice in every registered
+// player's inbox — always, whether or not a push is also sent.
+async function recordReschedule(client, before, after, { reconfirm = false, deadline = null, push = false, actorId = null }) {
+  const { rows: regs } = await client.query(
+    "SELECT player_id FROM registrations WHERE match_id = $1 AND status IN ('attending', 'payment_pending', 'standby')",
+    [after.id]
+  );
+  // Nobody registered yet: correcting the date is just an edit, not a postponement.
+  if (!regs.length) return null;
+  await client.query(
+    `UPDATE matches SET previous_match_date = $2, previous_starts_at = $3, previous_location = $4, rescheduled_at = now()
+     WHERE id = $1`,
+    [after.id, before.match_date, before.starts_at, before.location]
+  );
+  const was = whenWhere(before.match_date, before.starts_at, before.location);
+  const now = whenWhere(after.match_date, after.starts_at, after.location);
+  const ask = reconfirm
+    ? `אשרו באפליקציה אם אתם מגיעים במועד החדש${deadline ? ` — עד ${jerusalemDeadline(deadline)}` : ""}. התשלום שלכם נשמר.`
+    : "ההרשמה והתשלום שלכם נשארים בתוקף. אם לא תוכלו להגיע, אפשר לבטל באפליקציה.";
+  return recordNotification(client, {
+    orgId: after.org_id,
+    playerIds: regs.map((row) => row.player_id),
+    kind: "postponed",
+    matchId: after.id,
+    senderId: actorId,
+    push,
+    title: `${after.title} — שינוי מועד`,
+    body: `היה: ${was}. עכשיו: ${now}. ${ask}`
+  });
+}
+
+// Postponement as its own operation (D4): new date / time / place, the old
+// ones kept for display, an inbox notice for everyone registered, and —
+// if the admin asks — a reconfirmation round with a deadline. Payments,
+// credits and team places are not touched. Nothing is released when the
+// deadline passes; the admin sees who hasn't answered and decides.
+app.post("/api/admin/matches/:matchId/postpone", asyncRoute(async (req, res) => {
+  const { matchId } = req.params;
+  const { match_date, starts_at, location, reconfirm, deadline, push } = req.body;
+  const expect = req.body.expect && typeof req.body.expect === "object" ? req.body.expect : null;
+  const orgId = req.user.org_id;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(match_date || "")) || !/^\d{2}:\d{2}/.test(String(starts_at || ""))) {
+    return res.status(400).json({ error: "יש לבחור תאריך ושעה" });
+  }
+  if (!expect || !["match_date", "starts_at", "location"].every((key) => Object.prototype.hasOwnProperty.call(expect, key))) {
+    return res.status(428).json({ error: OUTDATED_CLIENT_ERROR, code: "client_outdated" });
+  }
+  if (reconfirm && deadline && Number.isNaN(Date.parse(deadline))) return res.status(400).json({ error: "מועד אחרון לא תקין" });
+  const outcome = await withClient(async (client) => {
+    const before = await lockMatch(client, matchId);
+    if (!before || before.org_id !== orgId) return { status: 404, error: "מחזור לא נמצא" };
+    if (["finished", "stats_published"].includes(before.status)) return { status: 400, error: "המחזור כבר הסתיים" };
+    const { rows: cur } = await client.query(
+      "SELECT to_char(match_date, 'YYYY-MM-DD') AS d, to_char(starts_at, 'HH24:MI') AS t, location FROM matches WHERE id = $1",
+      [matchId]
+    );
+    const dateSame = cur[0].d === String(expect.match_date).slice(0, 10) || new Date(expect.match_date).getTime() === new Date(before.match_date).getTime();
+    if (!dateSame || cur[0].t !== String(expect.starts_at).slice(0, 5) || String(cur[0].location || "") !== String(expect.location ?? "")) {
+      return { status: 409, error: "מנהל אחר עדכן את המחזור בינתיים — המסך התעדכן, בדקו ונסו שוב", code: "conflict" };
+    }
+    const nextLocation = location === undefined || location === null ? before.location : String(location);
+    if (cur[0].d === match_date && cur[0].t === String(starts_at).slice(0, 5) && String(before.location || "") === nextLocation) {
+      return { status: 400, error: "המועד והמקום לא השתנו" };
+    }
+    const { rows } = await client.query(
+      `UPDATE matches SET match_date = $2, starts_at = $3, location = $4, reconfirm_deadline = $5
+       WHERE id = $1 RETURNING *`,
+      [matchId, match_date, starts_at, nextLocation, reconfirm && deadline ? deadline : null]
+    );
+    await client.query(
+      `UPDATE registrations SET reconfirm_state = $2
+       WHERE match_id = $1 AND status IN ('attending', 'payment_pending', 'standby')`,
+      [matchId, reconfirm ? "pending" : null]
+    );
+    const pushItem = await recordReschedule(client, before, rows[0], {
+      reconfirm: Boolean(reconfirm), deadline, push: Boolean(push) && req.user.role === "admin", actorId: req.user.id
+    });
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_postpone_match', 'match', $3, $4, $5)`,
+      [orgId, req.user.id, matchId,
+       JSON.stringify({ match_date: before.match_date, starts_at: before.starts_at, location: before.location }),
+       JSON.stringify({ match_date, starts_at, location: nextLocation, reconfirm: Boolean(reconfirm), deadline: deadline || null })]
+    );
+    return { status: 200, pushes: [pushItem] };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  pushRecorded(outcome.pushes);
+  res.json(await getMatchBundle(matchId, true, orgId));
+}));
+
+// Release players who haven't reconfirmed after a postponement — chosen
+// ones, or all of them at once. Always an explicit admin action (never on a
+// timer). Like any cancellation it frees seats and team places; payments
+// stay as they were and land in the cancellation review for the admin.
+app.post("/api/admin/matches/:matchId/reconfirm/release", asyncRoute(async (req, res) => {
+  const { matchId } = req.params;
+  const { registrationIds, all } = req.body;
+  const orgId = req.user.org_id;
+  if (!all && !(Array.isArray(registrationIds) && registrationIds.length)) return res.status(400).json({ error: "לא נבחרו שחקנים" });
+  const outcome = await withClient(async (client) => {
+    const match = await lockMatch(client, matchId);
+    if (!match || match.org_id !== orgId) return { status: 404 };
+    const { rows: regs } = await client.query(
+      `SELECT r.*, p.full_name FROM registrations r JOIN players p ON p.id = r.player_id
+       WHERE r.match_id = $1 AND r.reconfirm_state = 'pending' AND r.status IN ('attending', 'payment_pending', 'standby')
+         AND ($2::boolean OR r.id = ANY($3::uuid[]))`,
+      [matchId, Boolean(all), all ? [] : registrationIds]
+    );
+    const pushes = [];
+    for (const registration of regs) {
+      pushes.push(...await leaveRound(client, match, registration, {
+        reason: "לא אישר הגעה למועד החדש", actorId: req.user.id, reconfirmState: "declined", notifyStaff: false
+      }));
+    }
+    if (regs.length) {
+      pushes.push(await recordNotification(client, {
+        orgId, playerIds: regs.map((r) => r.player_id), kind: "reconfirm_declined", matchId, senderId: req.user.id,
+        title: `${match.title} — שוחררת מהמחזור`,
+        body: "לא אישרת הגעה למועד החדש, ולכן המקום שלך שוחרר. אם שילמת, המנהל יטפל בזיכוי. רוצה בכל זאת לבוא? אפשר להירשם שוב אם ההרשמה פתוחה."
+      }));
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'admin_release_unconfirmed', 'match', $3, $4)`,
+        [orgId, req.user.id, matchId, JSON.stringify({ released: regs.map((r) => r.id), all: Boolean(all) })]
+      );
+    }
+    return { status: 200, released: regs.length, pushes };
+  });
+  if (outcome.status === 404) return res.status(404).json({ error: "מחזור לא נמצא" });
+  pushRecorded(outcome.pushes);
+  res.json({ released: outcome.released, ...(await getMatchBundle(matchId, true, orgId)) });
+}));
+
+// Fill a short team from standby (after a late cancellation), without
+// touching any other team. Under the round lock: refused if the team is
+// already full, or the player is no longer waiting / already on a team.
+// The player gets the seat by the usual payment rule (ready → attending,
+// otherwise payment_pending) and an inbox notice naming their team.
+app.post("/api/admin/teams/:teamId/fill", asyncRoute(async (req, res) => {
+  const { teamId } = req.params;
+  const { registrationId } = req.body;
+  const orgId = req.user.org_id;
+  if (!registrationId) return res.status(400).json({ error: "לא נבחר שחקן" });
+  const outcome = await withClient(async (client) => {
+    const { rows: teamRows } = await client.query(
+      `SELECT t.id, t.color_name, pi.label AS pitch_label, pi.match_id FROM teams t JOIN pitches pi ON pi.id = t.pitch_id
+       WHERE t.id = $1 AND t.org_id = $2`,
+      [teamId, orgId]
+    );
+    const team = teamRows[0];
+    if (!team) return { status: 404, error: "קבוצה לא נמצאה" };
+    const match = await lockMatch(client, team.match_id);
+    const { rows: countRows } = await client.query("SELECT COUNT(*)::int AS n FROM team_players WHERE team_id = $1", [teamId]);
+    if (countRows[0].n >= Number(match.players_per_team)) return { status: 409, error: "הקבוצה כבר מלאה — המסך התעדכן", code: "team_full" };
+    const { rows: regRows } = await client.query(
+      `SELECT r.*, p.full_name, p.is_monthly_member FROM registrations r JOIN players p ON p.id = r.player_id
+       WHERE r.id = $1 AND r.match_id = $2`,
+      [registrationId, match.id]
+    );
+    const registration = regRows[0];
+    if (!registration || registration.status !== "standby") return { status: 409, error: "השחקן כבר לא ברשימת ההמתנה — המסך התעדכן", code: "not_standby" };
+    const { rows: onTeam } = await client.query(
+      `SELECT 1 FROM team_players tp JOIN teams t ON t.id = tp.team_id JOIN pitches pi ON pi.id = t.pitch_id
+       WHERE pi.match_id = $1 AND tp.player_id = $2`,
+      [match.id, registration.player_id]
+    );
+    if (onTeam[0]) return { status: 409, error: "השחקן כבר משובץ בקבוצה", code: "already_on_team" };
+    const ready = Boolean(registration.is_monthly_member || registration.payment_confirmed);
+    await client.query(
+      `UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3, held_on_standby = false
+       WHERE id = $1`,
+      [registration.id, ready ? "attending" : "payment_pending", ready]
+    );
+    await client.query("INSERT INTO team_players (org_id, team_id, player_id) VALUES ($1, $2, $3)", [orgId, teamId, registration.player_id]);
+    const pushItem = await recordNotification(client, {
+      orgId, playerIds: [registration.player_id], kind: "lineup_change", matchId: match.id, senderId: req.user.id,
+      title: "נכנסת להרכב!",
+      body: `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}: אתה משחק ב${team.color_name} (${team.pitch_label}).${ready ? "" : ` כדי לשמור את המקום צריך לשלם ${match.one_time_price} ₪ — היכנסו לאפליקציה לתשלום.`}`
+    });
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'admin_fill_from_standby', 'team', $3, $4)`,
+      [orgId, req.user.id, teamId, JSON.stringify({ matchId: match.id, registrationId, playerId: registration.player_id })]
+    );
+    return { status: 200, matchId: match.id, name: registration.full_name, team: team.color_name, pushes: [pushItem] };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  pushRecorded(outcome.pushes);
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
 }));
 
 // An admin picking anyone off the full roster and dropping them straight
@@ -2140,10 +2441,11 @@ app.post("/api/admin/matches/:matchId/registrations", asyncRoute(async (req, res
   // spends it here instead of needing a manual payment confirmation. The
   // player row is locked and the credit is taken by a conditional UPDATE, so
   // a double tap or two admins adding the same player spend at most one.
-  await withClient(async (client) => {
+  const pushes = await withClient(async (client) => {
+    await lockMatch(client, matchId);
     await client.query("SELECT id FROM players WHERE id = $1 FOR UPDATE", [playerId]);
     const { rows: existingRows } = await client.query(
-      "SELECT status, payment_confirmed FROM registrations WHERE org_id = $1 AND match_id = $2 AND player_id = $3",
+      "SELECT status, payment_confirmed, paid_with_credit FROM registrations WHERE org_id = $1 AND match_id = $2 AND player_id = $3",
       [orgId, matchId, playerId]
     );
     const existing = existingRows[0];
@@ -2151,13 +2453,14 @@ app.post("/api/admin/matches/:matchId/registrations", asyncRoute(async (req, res
     const useCredit = nextStatus === "attending" && !playerRows[0].is_monthly_member && !alreadyPaid
       && await spendCredit(client, playerId);
     const paymentConfirmed = Boolean(playerRows[0].is_monthly_member) || alreadyPaid || useCredit;
+    const paidWithCredit = useCredit || (alreadyPaid && Boolean(existing?.paid_with_credit));
     await client.query(
-      `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed, paid_with_credit)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (org_id, match_id, player_id)
-       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, requested_at = now(),
-         cancellation_reason = NULL, cancellation_review = NULL, held_on_standby = false`,
-      [orgId, matchId, playerId, nextStatus, paymentConfirmed]
+       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, paid_with_credit = EXCLUDED.paid_with_credit,
+         requested_at = now(), cancellation_reason = NULL, cancellation_review = NULL, held_on_standby = false, reconfirm_state = NULL`,
+      [orgId, matchId, playerId, nextStatus, paymentConfirmed, paidWithCredit]
     );
     if (useCredit) {
       await client.query(
@@ -2171,8 +2474,9 @@ app.post("/api/admin/matches/:matchId/registrations", asyncRoute(async (req, res
        VALUES ($1, $2, 'admin_add_registration', 'registration', $3, $4)`,
       [orgId, req.user.id, playerId, JSON.stringify({ matchId, playerId, status: nextStatus })]
     );
+    return rebalanceRegistrationQueue(matchId, { db: client });
   });
-  await rebalanceRegistrationQueue(matchId);
+  pushRecorded(pushes);
   res.status(201).json(await getMatchBundle(matchId, true, orgId));
 }));
 
@@ -2193,6 +2497,7 @@ app.post("/api/admin/matches/:matchId/bench", asyncRoute(async (req, res) => {
   const { rows: playerRows } = await query("SELECT id FROM players WHERE id = $1 AND org_id = $2 AND status = 'active'", [playerId, orgId]);
   if (!playerRows[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
   await withClient(async (client) => {
+    await lockMatch(client, matchId); // seat/team decisions run one at a time per round
     await client.query(
       `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
        VALUES ($1, $2, $3, 'attending', false)
@@ -2211,53 +2516,68 @@ app.post("/api/admin/matches/:matchId/bench", asyncRoute(async (req, res) => {
 
 app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res) => {
   const { registrationId } = req.params;
-  const { status, payment_confirmed, cancellation_reason, cancellation_review, credited } = req.body;
+  const { status, payment_confirmed, cancellation_reason, cancellation_review, credited, reconfirm_state } = req.body;
   const orgId = req.user.org_id;
-  const { rows: before } = await query("SELECT * FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]);
-  if (!before[0]) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  const { rows } = await query(
-    `UPDATE registrations SET
-      status = COALESCE($2::registration_status, status),
-      payment_confirmed = COALESCE($3, payment_confirmed),
-      cancellation_reason = COALESCE($4, cancellation_reason),
-      cancellation_review = COALESCE($5, cancellation_review),
-      -- Any explicit status change by an admin replaces an earlier hold.
-      held_on_standby = CASE WHEN $2::registration_status IS NULL THEN held_on_standby ELSE $2::registration_status = 'standby' AND held_on_standby END
-     WHERE id = $1 AND org_id = $6
-     RETURNING *`,
-    [registrationId, status, payment_confirmed, cancellation_reason, cancellation_review, orgId]
-  );
-  // Granted only the first time this cancellation is reviewed (before[0]
-  // had no review yet) — reusing the button after the fact, or any retry,
-  // must never grant a second credit for the same cancellation.
-  if (credited === true && before[0].cancellation_review === null) {
-    await query("UPDATE players SET credits = credits + 1 WHERE id = $1", [rows[0].player_id]);
-    await query(
-      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-       VALUES ($1, $2, 'credit_granted', 'player', $3, $4)`,
-      [orgId, req.user.id, rows[0].player_id, JSON.stringify({ registrationId, matchId: rows[0].match_id })]
+  // One transaction under the round lock: no rebalance or other seat
+  // decision on this round can interleave with this change.
+  const done = await withClient(async (client) => {
+    { const { rows: lockRows } = await client.query("SELECT match_id FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]); if (lockRows[0]) await lockMatch(client, lockRows[0].match_id); }
+    const pushes = [];
+    const { rows: before } = await client.query("SELECT * FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]);
+    if (!before[0]) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
+    if (reconfirm_state !== undefined && !["confirmed", null].includes(reconfirm_state)) {
+      { res.status(400).json({ error: "מצב אישור לא תקין" }); return null; }
+    }
+    const { rows } = await client.query(
+      `UPDATE registrations SET
+        status = COALESCE($2::registration_status, status),
+        payment_confirmed = COALESCE($3, payment_confirmed),
+        cancellation_reason = COALESCE($4, cancellation_reason),
+        cancellation_review = COALESCE($5, cancellation_review),
+        -- Any explicit status change by an admin replaces an earlier hold.
+        held_on_standby = CASE WHEN $2::registration_status IS NULL THEN held_on_standby ELSE $2::registration_status = 'standby' AND held_on_standby END,
+        -- An admin confirming for a player ("אישר בטלפון") after a postponement.
+        reconfirm_state = CASE WHEN $7::boolean THEN $8::text ELSE reconfirm_state END
+       WHERE id = $1 AND org_id = $6
+       RETURNING *`,
+      [registrationId, status, payment_confirmed, cancellation_reason, cancellation_review, orgId,
+       reconfirm_state !== undefined, reconfirm_state ?? null]
     );
-  }
-  // If this update took the player out of the match, free their team slot too.
-  const droppedOut = ["cancelled", "not_attending"].includes(rows[0].status)
-    && !["cancelled", "not_attending"].includes(before[0].status);
-  if (droppedOut) {
-    const vacated = await releaseFromTeams(rows[0].match_id, rows[0].player_id);
-    if (vacated.length) {
-      await query(
+    // Granted only the first time this cancellation is reviewed (before[0]
+    // had no review yet) — reusing the button after the fact, or any retry,
+    // must never grant a second credit for the same cancellation.
+    if (credited === true && before[0].cancellation_review === null) {
+      await client.query("UPDATE players SET credits = credits + 1 WHERE id = $1", [rows[0].player_id]);
+      await client.query(
         `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-         VALUES ($1, $2, 'player_left_team', 'team', $3, $4)`,
-        [orgId, req.user.id, vacated[0].team_id, JSON.stringify({ matchId: rows[0].match_id, playerId: rows[0].player_id, vacated })]
+         VALUES ($1, $2, 'credit_granted', 'player', $3, $4)`,
+        [orgId, req.user.id, rows[0].player_id, JSON.stringify({ registrationId, matchId: rows[0].match_id })]
       );
     }
-  }
-  await rebalanceRegistrationQueue(rows[0].match_id);
-  await query(
-    `INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, 'admin_update_registration', 'registration', $2, $3, $4)`,
-    [orgId, registrationId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
-  );
-  res.json(await getMatchBundle(rows[0].match_id, true, orgId));
+    // If this update took the player out of the match, free their team slot too.
+    const droppedOut = ["cancelled", "not_attending"].includes(rows[0].status)
+      && !["cancelled", "not_attending"].includes(before[0].status);
+    if (droppedOut) {
+      const vacated = await releaseFromTeams(rows[0].match_id, rows[0].player_id, client);
+      if (vacated.length) {
+        await client.query(
+          `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+           VALUES ($1, $2, 'player_left_team', 'team', $3, $4)`,
+          [orgId, req.user.id, vacated[0].team_id, JSON.stringify({ matchId: rows[0].match_id, playerId: rows[0].player_id, vacated })]
+        );
+      }
+    }
+    pushes.push(...await rebalanceRegistrationQueue(rows[0].match_id, { db: client }));
+    await client.query(
+      `INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, 'admin_update_registration', 'registration', $2, $3, $4)`,
+      [orgId, registrationId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
+    );
+    return { matchId: rows[0].match_id, pushes };
+  });
+  if (!done) return;
+  pushRecorded(done.pushes);
+  res.json(await getMatchBundle(done.matchId, true, orgId));
 }));
 
 // Bench a registration — confirmed or already out (cancelled/not_attending)
@@ -2271,38 +2591,47 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
 app.post("/api/admin/registrations/:registrationId/standby", asyncRoute(async (req, res) => {
   const { registrationId } = req.params;
   const orgId = req.user.org_id;
-  const { rows } = await query(
-    `SELECT r.*, p.is_monthly_member FROM registrations r
-     JOIN players p ON p.id = r.player_id
-     WHERE r.id = $1 AND r.org_id = $2`,
-    [registrationId, orgId]
-  );
-  const registration = rows[0];
-  if (!registration) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  if (registration.status === "standby") return res.status(400).json({ error: "השחקן כבר ברשימת ההמתנה" });
+  // One transaction under the round lock: no rebalance or other seat
+  // decision on this round can interleave with this change.
+  const done = await withClient(async (client) => {
+    { const { rows: lockRows } = await client.query("SELECT match_id FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]); if (lockRows[0]) await lockMatch(client, lockRows[0].match_id); }
+    const pushes = [];
+    const { rows } = await client.query(
+      `SELECT r.*, p.is_monthly_member FROM registrations r
+       JOIN players p ON p.id = r.player_id
+       WHERE r.id = $1 AND r.org_id = $2`,
+      [registrationId, orgId]
+    );
+    const registration = rows[0];
+    if (!registration) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
+    if (registration.status === "standby") { res.status(400).json({ error: "השחקן כבר ברשימת ההמתנה" }); return null; }
 
-  const wasOnFixture = ["attending", "payment_pending"].includes(registration.status);
-  const { rows: updated } = await query(
-    `UPDATE registrations SET
-      status = 'standby',
-      held_on_standby = true,
-      requested_at = now(),
-      cancellation_reason = NULL,
-      cancellation_review = NULL
-     WHERE id = $1
-     RETURNING *`,
-    [registrationId]
-  );
-  if (wasOnFixture) await releaseFromTeams(registration.match_id, registration.player_id);
-  // The freed seat goes to the next in line by the normal rules.
-  await rebalanceRegistrationQueue(registration.match_id);
+    const wasOnFixture = ["attending", "payment_pending"].includes(registration.status);
+    const { rows: updated } = await client.query(
+      `UPDATE registrations SET
+        status = 'standby',
+        held_on_standby = true,
+        requested_at = now(),
+        cancellation_reason = NULL,
+        cancellation_review = NULL
+       WHERE id = $1
+       RETURNING *`,
+      [registrationId]
+    );
+    if (wasOnFixture) await releaseFromTeams(registration.match_id, registration.player_id, client);
+    // The freed seat goes to the next in line by the normal rules.
+    pushes.push(...await rebalanceRegistrationQueue(registration.match_id, { db: client }));
 
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, $2, 'admin_move_to_standby', 'registration', $3, $4, $5)`,
-    [orgId, req.user.id, registrationId, JSON.stringify(registration), JSON.stringify(updated[0])]
-  );
-  res.json(await getMatchBundle(registration.match_id, true, orgId));
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_move_to_standby', 'registration', $3, $4, $5)`,
+      [orgId, req.user.id, registrationId, JSON.stringify(registration), JSON.stringify(updated[0])]
+    );
+    return { matchId: registration.match_id, pushes };
+  });
+  if (!done) return;
+  pushRecorded(done.pushes);
+  res.json(await getMatchBundle(done.matchId, true, orgId));
 }));
 
 // Game-day replacement: someone from standby takes an approved player's
@@ -2325,77 +2654,86 @@ app.post("/api/admin/matches/:matchId/registrations/replace-with-standby", async
   const { matchId } = req.params;
   const { approvedRegistrationId, standbyRegistrationId, outgoingOutcome } = req.body;
   const orgId = req.user.org_id;
-  if (!approvedRegistrationId || !standbyRegistrationId || approvedRegistrationId === standbyRegistrationId) {
-    return res.status(400).json({ error: "יש לבחור שתי הרשמות שונות" });
-  }
-  if (!["standby", "removed"].includes(outgoingOutcome)) {
-    return res.status(400).json({ error: "יש לבחור מה קורה עם השחקן שיוצא" });
-  }
-  const { rows } = await query(
-    `SELECT r.id, r.status, r.requested_at, r.player_id, r.payment_confirmed, p.is_monthly_member
-     FROM registrations r JOIN players p ON p.id = r.player_id
-     WHERE r.id = ANY($1::uuid[]) AND r.match_id = $2 AND r.org_id = $3`,
-    [[approvedRegistrationId, standbyRegistrationId], matchId, orgId]
-  );
-  const approved = rows.find((row) => row.id === approvedRegistrationId);
-  const standby = rows.find((row) => row.id === standbyRegistrationId);
-  if (!approved || !standby) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  if (!["attending", "payment_pending"].includes(approved.status)) {
-    return res.status(400).json({ error: "השחקן הראשון אינו מאושר כרגע" });
-  }
-  if (standby.status !== "standby") {
-    return res.status(400).json({ error: "השחקן השני אינו ברשימת ההמתנה" });
-  }
-
-  // The incoming player takes the exact spot (approved's requested_at), but
-  // whether it's actually PAID FOR is recomputed for them — same rule the
-  // normal queue uses for anyone newly moving into a confirmed seat: a
-  // monthly member goes straight to attending, a one-timer goes to
-  // payment_pending rather than silently inheriting "confirmed, unpaid".
-  // (A standby player who already paid — e.g. with a credit — keeps that.)
-  const incomingReady = Boolean(standby.is_monthly_member || standby.payment_confirmed);
-  const incomingStatus = incomingReady ? "attending" : "payment_pending";
-  await query(
-    `UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3, requested_at = $4, held_on_standby = false
-     WHERE id = $1`,
-    [standby.id, incomingStatus, incomingReady, approved.requested_at]
-  );
-
-  if (outgoingOutcome === "removed") {
-    await query(
-      `UPDATE registrations SET status = 'cancelled', cancellation_reason = $2, cancellation_review = NULL WHERE id = $1`,
-      [approved.id, "הוחלף בשחקן מרשימת ההמתנה"]
+  // One transaction under the round lock: no rebalance or other seat
+  // decision on this round can interleave with this change.
+  const done = await withClient(async (client) => {
+    await lockMatch(client, matchId);
+    const pushes = [];
+    if (!approvedRegistrationId || !standbyRegistrationId || approvedRegistrationId === standbyRegistrationId) {
+      { res.status(400).json({ error: "יש לבחור שתי הרשמות שונות" }); return null; }
+    }
+    if (!["standby", "removed"].includes(outgoingOutcome)) {
+      { res.status(400).json({ error: "יש לבחור מה קורה עם השחקן שיוצא" }); return null; }
+    }
+    const { rows } = await client.query(
+      `SELECT r.id, r.status, r.requested_at, r.player_id, r.payment_confirmed, p.is_monthly_member
+       FROM registrations r JOIN players p ON p.id = r.player_id
+       WHERE r.id = ANY($1::uuid[]) AND r.match_id = $2 AND r.org_id = $3`,
+      [[approvedRegistrationId, standbyRegistrationId], matchId, orgId]
     );
-  } else {
-    // Dropping to standby, not cancelling — held there (held_on_standby),
-    // so no later, unrelated rebalance pulls them back into a seat as a
-    // "ready" player. Payment is kept: benching is not a refund.
-    await query(
-      `UPDATE registrations SET status = 'standby', held_on_standby = true, requested_at = $2 WHERE id = $1`,
-      [approved.id, standby.requested_at]
-    );
-  }
-  // Whoever ends up not holding a confirmed slot loses any team seat too —
-  // and the incoming player steps straight into it, so the team isn't left
-  // one short waiting for a second drag-and-drop.
-  const vacated = await releaseFromTeams(matchId, approved.player_id);
-  if (vacated[0]) {
-    await query(
-      "INSERT INTO team_players (org_id, team_id, player_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-      [orgId, vacated[0].team_id, standby.player_id]
-    );
-  }
+    const approved = rows.find((row) => row.id === approvedRegistrationId);
+    const standby = rows.find((row) => row.id === standbyRegistrationId);
+    if (!approved || !standby) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
+    if (!["attending", "payment_pending"].includes(approved.status)) {
+      { res.status(400).json({ error: "השחקן הראשון אינו מאושר כרגע" }); return null; }
+    }
+    if (standby.status !== "standby") {
+      { res.status(400).json({ error: "השחקן השני אינו ברשימת ההמתנה" }); return null; }
+    }
 
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, $2, 'admin_replace_registration', 'registration', $3, $4, $5)`,
-    [
-      orgId, req.user.id, approved.id,
-      JSON.stringify({ approvedRegistrationId, standbyRegistrationId, outgoingOutcome }),
-      JSON.stringify({ promotedRegistrationId: standby.id, incomingStatus, outgoingOutcome })
-    ]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+    // The incoming player takes the exact spot (approved's requested_at), but
+    // whether it's actually PAID FOR is recomputed for them — same rule the
+    // normal queue uses for anyone newly moving into a confirmed seat: a
+    // monthly member goes straight to attending, a one-timer goes to
+    // payment_pending rather than silently inheriting "confirmed, unpaid".
+    // (A standby player who already paid — e.g. with a credit — keeps that.)
+    const incomingReady = Boolean(standby.is_monthly_member || standby.payment_confirmed);
+    const incomingStatus = incomingReady ? "attending" : "payment_pending";
+    await client.query(
+      `UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3, requested_at = $4, held_on_standby = false
+       WHERE id = $1`,
+      [standby.id, incomingStatus, incomingReady, approved.requested_at]
+    );
+
+    if (outgoingOutcome === "removed") {
+      await client.query(
+        `UPDATE registrations SET status = 'cancelled', cancellation_reason = $2, cancellation_review = NULL WHERE id = $1`,
+        [approved.id, "הוחלף בשחקן מרשימת ההמתנה"]
+      );
+    } else {
+      // Dropping to standby, not cancelling — held there (held_on_standby),
+      // so no later, unrelated rebalance pulls them back into a seat as a
+      // "ready" player. Payment is kept: benching is not a refund.
+      await client.query(
+        `UPDATE registrations SET status = 'standby', held_on_standby = true, requested_at = $2 WHERE id = $1`,
+        [approved.id, standby.requested_at]
+      );
+    }
+    // Whoever ends up not holding a confirmed slot loses any team seat too —
+    // and the incoming player steps straight into it, so the team isn't left
+    // one short waiting for a second drag-and-drop.
+    const vacated = await releaseFromTeams(matchId, approved.player_id, client);
+    if (vacated[0]) {
+      await client.query(
+        "INSERT INTO team_players (org_id, team_id, player_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        [orgId, vacated[0].team_id, standby.player_id]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_replace_registration', 'registration', $3, $4, $5)`,
+      [
+        orgId, req.user.id, approved.id,
+        JSON.stringify({ approvedRegistrationId, standbyRegistrationId, outgoingOutcome }),
+        JSON.stringify({ promotedRegistrationId: standby.id, incomingStatus, outgoingOutcome })
+      ]
+    );
+    return { matchId: matchId, pushes };
+  });
+  if (!done) return;
+  pushRecorded(done.pushes);
+  res.json(await getMatchBundle(done.matchId, true, orgId));
 }));
 
 // Manual override of queue placement: dragging a registration to a new spot
@@ -2407,35 +2745,44 @@ app.patch("/api/admin/matches/:matchId/registrations/reorder", asyncRoute(async 
   const { matchId } = req.params;
   const { registrationId, toIndex } = req.body;
   const orgId = req.user.org_id;
-  if (!(await assertOrgOwns("matches", matchId, orgId))) return res.status(404).json({ error: "מחזור לא נמצא" });
-  const { rows: registrations } = await query(
-    `SELECT id FROM registrations
-     WHERE match_id = $1 AND org_id = $2 AND status NOT IN ('cancelled', 'not_attending')
-     ORDER BY requested_at ASC, id ASC`,
-    [matchId, orgId]
-  );
-  const ids = registrations.map((registration) => registration.id);
-  const fromIndex = ids.indexOf(registrationId);
-  if (fromIndex === -1) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  ids.splice(fromIndex, 1);
-  ids.splice(Math.max(0, Math.min(ids.length, Number(toIndex))), 0, registrationId);
+  // One transaction under the round lock: no rebalance or other seat
+  // decision on this round can interleave with this change.
+  const done = await withClient(async (client) => {
+    await lockMatch(client, matchId);
+    const pushes = [];
+    if (!(await assertOrgOwns("matches", matchId, orgId))) { res.status(404).json({ error: "מחזור לא נמצא" }); return null; }
+    const { rows: registrations } = await client.query(
+      `SELECT id FROM registrations
+       WHERE match_id = $1 AND org_id = $2 AND status NOT IN ('cancelled', 'not_attending')
+       ORDER BY requested_at ASC, id ASC`,
+      [matchId, orgId]
+    );
+    const ids = registrations.map((registration) => registration.id);
+    const fromIndex = ids.indexOf(registrationId);
+    if (fromIndex === -1) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
+    ids.splice(fromIndex, 1);
+    ids.splice(Math.max(0, Math.min(ids.length, Number(toIndex))), 0, registrationId);
 
-  const base = Date.now() - ids.length * 1000;
-  await withClient(async (client) => {
-    for (let index = 0; index < ids.length; index += 1) {
-      await client.query("UPDATE registrations SET requested_at = $2 WHERE id = $1", [ids[index], new Date(base + index * 1000)]);
-    }
-    // Moving someone by hand is a new explicit decision: it replaces an
-    // earlier "keep on standby".
-    await client.query("UPDATE registrations SET held_on_standby = false WHERE id = $1", [registrationId]);
+    const base = Date.now() - ids.length * 1000;
+    await (async () => {
+      for (let index = 0; index < ids.length; index += 1) {
+        await client.query("UPDATE registrations SET requested_at = $2 WHERE id = $1", [ids[index], new Date(base + index * 1000)]);
+      }
+      // Moving someone by hand is a new explicit decision: it replaces an
+      // earlier "keep on standby".
+      await client.query("UPDATE registrations SET held_on_standby = false WHERE id = $1", [registrationId]);
+    })();
+    pushes.push(...await rebalanceRegistrationQueue(matchId, { db: client }));
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id)
+       VALUES ($1, $2, 'admin_reorder_registration', 'registration', $3)`,
+      [orgId, req.user.id, registrationId]
+    );
+    return { matchId: matchId, pushes };
   });
-  await rebalanceRegistrationQueue(matchId);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id)
-     VALUES ($1, $2, 'admin_reorder_registration', 'registration', $3)`,
-    [orgId, req.user.id, registrationId]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+  if (!done) return;
+  pushRecorded(done.pushes);
+  res.json(await getMatchBundle(done.matchId, true, orgId));
 }));
 
 app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
@@ -2559,6 +2906,7 @@ app.post("/api/admin/teams/:teamId/players", asyncRoute(async (req, res) => {
   if (!rows[0]) return res.status(404).json({ error: "קבוצה לא נמצאה" });
   const matchId = rows[0].match_id;
   await withClient(async (client) => {
+    await lockMatch(client, matchId); // seat/team decisions run one at a time per round
     if (action !== "remove") {
       // Assigning a player straight onto a team is the admin's own explicit
       // confirmation that they're playing — register them as attending in
@@ -2646,6 +2994,7 @@ app.post("/api/admin/matches/:matchId/swap-players", asyncRoute(async (req, res)
     : { rows: [] };
 
   await withClient(async (client) => {
+    await lockMatch(client, matchId); // seat/team decisions run one at a time per round
     if (outgoingId) {
       const out = regOf[outgoingId];
       const inc = regOf[incomingId];
@@ -2915,11 +3264,11 @@ function resolvePenaltyWinner(requested, current, teamAId, teamBId, goalsA, goal
   return next;
 }
 
-async function setupPitches(matchId, pitchCount, teamsPerPitch = 3, orgId = null) {
+async function setupPitches(matchId, pitchCount, teamsPerPitch = 3, orgId = null, db = { query }) {
   const resolvedOrg = orgId || (await matchOrgId(matchId));
-  await query("DELETE FROM pitches WHERE match_id = $1 AND pitch_number > $2", [matchId, pitchCount]);
+  await db.query("DELETE FROM pitches WHERE match_id = $1 AND pitch_number > $2", [matchId, pitchCount]);
   for (let index = 1; index <= pitchCount; index += 1) {
-    const { rows } = await query(
+    const { rows } = await db.query(
       `INSERT INTO pitches (org_id, match_id, pitch_number, label, is_senior)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (org_id, match_id, pitch_number)
@@ -2927,8 +3276,8 @@ async function setupPitches(matchId, pitchCount, teamsPerPitch = 3, orgId = null
        RETURNING id`,
       [resolvedOrg, matchId, index, index === 1 ? "מגרש בכיר" : `מגרש ${index}`, index === 1]
     );
-    await query("DELETE FROM teams WHERE pitch_id = $1 AND sort_order > $2", [rows[0].id, teamsPerPitch]);
-    await createTeamsForPitch(rows[0].id, teamsPerPitch, resolvedOrg);
+    await db.query("DELETE FROM teams WHERE pitch_id = $1 AND sort_order > $2", [rows[0].id, teamsPerPitch]);
+    await createTeamsForPitch(rows[0].id, teamsPerPitch, resolvedOrg, db);
   }
 }
 
@@ -2938,10 +3287,10 @@ async function matchOrgId(matchId) {
   return rows[0]?.org_id || null;
 }
 
-async function createTeamsForPitch(pitchId, teamsPerPitch = 3, orgId = null) {
+async function createTeamsForPitch(pitchId, teamsPerPitch = 3, orgId = null, db = { query }) {
   for (let teamIndex = 0; teamIndex < teamsPerPitch; teamIndex += 1) {
     const color = FIXED_TEAM_COLORS[teamIndex % FIXED_TEAM_COLORS.length];
-    await query(
+    await db.query(
       `INSERT INTO teams (org_id, pitch_id, color_name, color_hex, sort_order)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (pitch_id, sort_order) DO NOTHING`,
@@ -3042,31 +3391,38 @@ async function autoBalance(matchId, orgId = null) {
   });
 }
 
-// Serialised per match: two admin screens polling /api/admin (each load
-// rebalances) and a registration landing at the same moment must not
-// compute seats from each other's half-written state. The API runs as one
-// process, so an in-process queue per match is enough and holds no
-// database connection while waiting.
-const rebalanceQueues = new Map();
-function rebalanceRegistrationQueue(matchId) {
-  const previous = rebalanceQueues.get(matchId) || Promise.resolve();
-  const run = previous.catch(() => {}).then(() => rebalanceRegistrationQueueUnlocked(matchId));
-  const tail = run.catch(() => {});
-  rebalanceQueues.set(matchId, tail);
-  tail.then(() => { if (rebalanceQueues.get(matchId) === tail) rebalanceQueues.delete(matchId); });
-  return run;
+// Re-derive who holds a seat on this round. Runs only on business events
+// (registration, cancellation, payment, capacity change, admin queue moves)
+// — never on a read. One transaction under the round lock (lockMatch), so
+// concurrent events are applied one after another against committed state:
+// the same seat can't be handed out twice and capacity can't be exceeded.
+// Every standby → seat move found here is recorded as an in-app
+// notification in the same transaction (exactly once per real promotion);
+// `quiet` skips the player whose own request caused the move (they see the
+// result on screen at once). Pass `db` to run inside an existing transaction.
+// Membership changed (subscription published / paid / un-paid, player edited):
+// whether a seat holder counts as "ready" may have changed on every open round.
+async function rebalanceOpenRounds(orgId) {
+  const { rows } = await query("SELECT id FROM matches WHERE org_id = $1 AND status IN ('draft', 'teams_draft', 'teams_published')", [orgId]);
+  for (const row of rows) await rebalanceRegistrationQueue(row.id);
 }
 
-async function rebalanceRegistrationQueueUnlocked(matchId) {
-  const { rows: matchRows } = await query("SELECT status, org_id, approved_pitch_count, teams_per_pitch, players_per_team FROM matches WHERE id = $1", [matchId]);
-  const match = matchRows[0];
-  if (!match) return;
+async function rebalanceRegistrationQueue(matchId, { quiet = null, db = null } = {}) {
+  const run = async (client) => rebalanceInTransaction(client, matchId, quiet);
+  const pushes = db ? await run(db) : await withClient(run);
+  if (!db) pushRecorded(pushes);
+  return pushes;
+}
+
+async function rebalanceInTransaction(client, matchId, quiet) {
+  const match = await lockMatch(client, matchId);
+  if (!match) return [];
 
   const capacity = Number(match.teams_per_pitch || 3) * Number(match.players_per_team || 5);
-  if (!capacity) return;
+  if (!capacity) return [];
 
-  const { rows: registrations } = await query(
-    `SELECT r.id, r.status, r.payment_confirmed, r.requested_at, r.held_on_standby, p.is_monthly_member
+  const { rows: registrations } = await client.query(
+    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.requested_at, r.held_on_standby, p.is_monthly_member
      FROM registrations r
      JOIN players p ON p.id = r.player_id
      WHERE r.match_id = $1
@@ -3082,8 +3438,8 @@ async function rebalanceRegistrationQueueUnlocked(matchId) {
   // deliberate admin action.
   const neededPitches = Math.floor(registrations.length / capacity);
   if (neededPitches > Number(match.approved_pitch_count || 0)) {
-    await query("UPDATE matches SET approved_pitch_count = $2 WHERE id = $1", [matchId, neededPitches]);
-    await setupPitches(matchId, neededPitches, match.teams_per_pitch, match.org_id);
+    await client.query("UPDATE matches SET approved_pitch_count = $2 WHERE id = $1", [matchId, neededPitches]);
+    await setupPitches(matchId, neededPitches, match.teams_per_pitch, match.org_id, client);
     match.approved_pitch_count = neededPitches;
   }
   const totalCapacity = Number(match.approved_pitch_count || 0) * capacity;
@@ -3131,28 +3487,46 @@ async function rebalanceRegistrationQueueUnlocked(matchId) {
   ].slice(0, freeSlots);
   const seated = new Set([...holders, ...newcomers].map((registration) => registration.id));
 
-  await withClient(async (client) => {
-    for (const registration of registrations) {
-      const nextStatus = !seated.has(registration.id)
-        ? "standby"
-        : isReady(registration) ? "attending" : "payment_pending";
-      const nextPaymentConfirmed = Boolean(registration.is_monthly_member || registration.payment_confirmed);
+  const promoted = [];
+  for (const registration of registrations) {
+    const nextStatus = !seated.has(registration.id)
+      ? "standby"
+      : isReady(registration) ? "attending" : "payment_pending";
+    const nextPaymentConfirmed = Boolean(registration.is_monthly_member || registration.payment_confirmed);
 
-      if (registration.status !== nextStatus || registration.payment_confirmed !== nextPaymentConfirmed) {
-        await client.query(
-          "UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3 WHERE id = $1",
-          [registration.id, nextStatus, nextPaymentConfirmed]
-        );
-      }
+    if (registration.status !== nextStatus || registration.payment_confirmed !== nextPaymentConfirmed) {
+      await client.query(
+        "UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3 WHERE id = $1",
+        [registration.id, nextStatus, nextPaymentConfirmed]
+      );
     }
-  });
+    if (registration.status === "standby" && nextStatus !== "standby" && registration.player_id !== quiet) {
+      promoted.push({ ...registration, nextStatus });
+    }
+  }
+
+  const pushes = [];
+  for (const registration of promoted) {
+    const when = `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}`;
+    pushes.push(await recordNotification(client, {
+      orgId: match.org_id,
+      playerIds: [registration.player_id],
+      kind: "promotion",
+      matchId,
+      title: registration.nextStatus === "payment_pending" ? "יש לך מקום — נשאר לשלם" : "יש לך מקום במחזור!",
+      body: registration.nextStatus === "payment_pending"
+        ? `התפנה מקום ב${when}. כדי לשמור אותו צריך לשלם ${match.one_time_price} ₪ — היכנסו לאפליקציה לתשלום.`
+        : `התפנה מקום ב${when} ואתם רשומים למגרש. נתראה!`
+    }));
+  }
+  return pushes;
 }
 
 // Drop a player from whatever team they hold on this match, if any — used
 // whenever a registration leaves the attending pool (self-cancel, admin
 // cancel/not-attending) so a vacated seat never lingers on a built lineup.
-async function releaseFromTeams(matchId, playerId) {
-  const { rows } = await query(
+async function releaseFromTeams(matchId, playerId, db = { query }) {
+  const { rows } = await db.query(
     `DELETE FROM team_players
      WHERE player_id = $2 AND team_id IN (
        SELECT t.id FROM teams t JOIN pitches p ON p.id = t.pitch_id WHERE p.match_id = $1
@@ -3223,7 +3597,9 @@ app.post("/api/matches/:matchId/register", asyncRoute(async (req, res) => {
   // registrations racing (two rounds at once, a double tap, a retry) are
   // serialised. The credit is only counted as spent when the conditional
   // decrement actually succeeds — never from a balance read earlier.
+  // Lock order everywhere: round, then player.
   const changed = await withClient(async (client) => {
+    await lockMatch(client, matchId);
     await client.query("SELECT id FROM players WHERE id = $1 FOR UPDATE", [playerId]);
     const { rows: existingRows } = await client.query(
       "SELECT status, payment_confirmed FROM registrations WHERE org_id = $1 AND match_id = $2 AND player_id = $3",
@@ -3236,11 +3612,11 @@ app.post("/api/matches/:matchId/register", asyncRoute(async (req, res) => {
     if (attending ? active : existing?.status === "not_attending") return false;
     const useCredit = attending && !guard.is_monthly_member && await spendCredit(client, playerId);
     await client.query(
-      `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed, paid_with_credit)
+       VALUES ($1, $2, $3, $4, $5, $5)
        ON CONFLICT (org_id, match_id, player_id)
-       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, requested_at = now(),
-         payment_link_sent_at = NULL, held_on_standby = false`,
+       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, paid_with_credit = EXCLUDED.paid_with_credit,
+         requested_at = now(), payment_link_sent_at = NULL, held_on_standby = false, reconfirm_state = NULL`,
       [orgId, matchId, playerId, status, useCredit]
     );
     if (useCredit) {
@@ -3255,12 +3631,100 @@ app.post("/api/matches/:matchId/register", asyncRoute(async (req, res) => {
        VALUES ($1, $2, $3, 'registration', $4, $5)`,
       [orgId, playerId, attending ? "player_attending" : "player_not_attending", matchId, JSON.stringify({ status })]
     );
-    return true;
+    return { pushes: await rebalanceRegistrationQueue(matchId, { quiet: playerId, db: client }) };
   });
-  if (!changed) return res.json(await getMatchBundle(matchId, false, orgId, playerId));
-  await rebalanceRegistrationQueue(matchId);
+  if (changed) pushRecorded(changed.pushes);
   res.json(await getMatchBundle(matchId, false, orgId, playerId));
 }));
+
+// A seat holder leaves the round (self-cancel, or declining a postponed
+// date). Inside the caller's transaction, under the round lock: frees any
+// team place, tells the staff when a PUBLISHED team is now short (they
+// must slot in a replacement — nothing is rebuilt automatically), then
+// re-derives the queue. Returns push items for after the commit.
+async function leaveRound(client, match, registration, { reason, actorId, reconfirmState = null, notifyStaff = true }) {
+  await client.query(
+    `UPDATE registrations SET status = 'cancelled', cancellation_reason = $2,
+       reconfirm_state = COALESCE($3, reconfirm_state)
+     WHERE id = $1`,
+    [registration.id, reason, reconfirmState]
+  );
+  const vacated = await releaseFromTeams(match.id, registration.player_id, client);
+  const pushes = [];
+  if (vacated.length) {
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'player_left_team', 'team', $3, $4)`,
+      [match.org_id, actorId, vacated[0].team_id, JSON.stringify({ matchId: match.id, playerId: registration.player_id, vacated })]
+    );
+    if (match.status === "teams_published" && notifyStaff) {
+      const { rows: teamRows } = await client.query(
+        "SELECT t.color_name, pi.label FROM teams t JOIN pitches pi ON pi.id = t.pitch_id WHERE t.id = $1",
+        [vacated[0].team_id]
+      );
+      const team = teamRows[0] || {};
+      pushes.push(await recordNotification(client, {
+        orgId: match.org_id,
+        playerIds: await staffIds(client, match.org_id),
+        kind: "late_cancel",
+        matchId: match.id,
+        title: `${registration.full_name} לא מגיע — ${team.color_name || "קבוצה"} חסרה שחקן`,
+        body: `${match.title} · ${heDate(match.match_date)}${team.label ? ` · ${team.label}` : ""}. ההרכבים כבר פורסמו: הכניסו מחליף מההמתנה במסך המחזור.`
+      }));
+    }
+  }
+  pushes.push(...await rebalanceRegistrationQueue(match.id, { db: client }));
+  return pushes;
+}
+
+// After a postponement with reconfirmation: the player confirms the new
+// date, or declines it. Declining leaves the round like a cancellation
+// (seat and team place freed) but is marked as caused by the date change, so
+// the admin's review shows it isn't the player's doing; payment and credit
+// are resolved by the admin as usual — nothing is refunded automatically.
+app.post("/api/matches/:matchId/reconfirm", asyncRoute(async (req, res) => {
+  const { matchId } = req.params;
+  const user = await currentUser(req);
+  if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
+  const attending = req.body.attending === true;
+  const outcome = await withClient(async (client) => {
+    const match = await lockMatch(client, matchId);
+    const { rows } = await client.query(
+      "SELECT r.*, p.full_name FROM registrations r JOIN players p ON p.id = r.player_id WHERE r.match_id = $1 AND r.player_id = $2",
+      [matchId, user.id]
+    );
+    const registration = rows[0];
+    if (!match || !registration || match.org_id !== registration.org_id) return { status: 404, error: "הרשמה לא נמצאה" };
+    if (!registration.reconfirm_state) return { status: 400, error: "לא התבקש אישור מחדש למחזור הזה" };
+    if (attending) {
+      if (registration.reconfirm_state === "declined") return { status: 400, error: "כבר סימנת שלא תגיע. כדי לחזור — הירשמו שוב" };
+      if (registration.reconfirm_state === "pending") {
+        await client.query("UPDATE registrations SET reconfirm_state = 'confirmed' WHERE id = $1", [registration.id]);
+      }
+      return { status: 200, orgId: match.org_id, pushes: [] };
+    }
+    if (registration.reconfirm_state === "declined" || !["attending", "payment_pending", "standby"].includes(registration.status)) {
+      return { status: 200, orgId: match.org_id, pushes: [] };
+    }
+    const pushes = await leaveRound(client, match, registration, {
+      reason: "לא יכול להגיע במועד החדש (המחזור נדחה)", actorId: user.id, reconfirmState: "declined"
+    });
+    return { status: 200, orgId: match.org_id, pushes };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+  pushRecorded(outcome.pushes);
+  res.json(await getMatchBundle(matchId, false, outcome.orgId, user.id));
+}));
+
+// Have any games been recorded on this round yet? Once they have, a seated
+// player can no longer cancel from the app (an admin still can).
+async function gamesStarted(db, matchId) {
+  const { rows } = await db.query(
+    "SELECT 1 FROM game_results g JOIN pitches p ON p.id = g.pitch_id WHERE p.match_id = $1 LIMIT 1",
+    [matchId]
+  );
+  return Boolean(rows[0]);
+}
 
 app.post("/api/matches/:matchId/cancel", asyncRoute(async (req, res) => {
   const { matchId } = req.params;
@@ -3268,32 +3732,30 @@ app.post("/api/matches/:matchId/cancel", asyncRoute(async (req, res) => {
   if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
   const playerId = user.id;
   const { reason } = req.body;
-  const { rows: owner } = await query(
-    `SELECT r.org_id, m.status AS match_status FROM registrations r JOIN matches m ON m.id = r.match_id WHERE r.match_id = $1 AND r.player_id = $2`,
-    [matchId, playerId]
-  );
-  if (!owner[0]) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  const orgId = owner[0].org_id;
-  if (["finished", "stats_published"].includes(owner[0].match_status)) {
-    return res.status(400).json({ error: "המשחק כבר הסתיים, ואי אפשר לבטל השתתפות" });
-  }
-  await query(
-    `UPDATE registrations
-     SET status = 'cancelled', cancellation_reason = $3
-     WHERE match_id = $1 AND player_id = $2 AND org_id = $4`,
-    [matchId, playerId, reason || "לא צוינה סיבה", orgId]
-  );
-  // Free the slot: a cancelled player cannot remain on a published lineup.
-  const vacated = await releaseFromTeams(matchId, playerId);
-  if (vacated.length) {
-    await query(
-      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-       VALUES ($1, $2, 'player_left_team', 'team', $3, $4)`,
-      [orgId, playerId, vacated[0].team_id, JSON.stringify({ matchId, playerId, vacated })]
+  const outcome = await withClient(async (client) => {
+    const match = await lockMatch(client, matchId);
+    const { rows } = await client.query(
+      `SELECT r.*, p.full_name FROM registrations r JOIN players p ON p.id = r.player_id
+       WHERE r.match_id = $1 AND r.player_id = $2 AND r.org_id = p.org_id`,
+      [matchId, playerId]
     );
-  }
-  await rebalanceRegistrationQueue(matchId);
-  res.json(await getMatchBundle(matchId, false, orgId, playerId));
+    const registration = rows[0];
+    if (!match || !registration || match.org_id !== registration.org_id) return { status: 404, error: "הרשמה לא נמצאה" };
+    if (["finished", "stats_published"].includes(match.status)) {
+      return { status: 400, error: "המשחק כבר הסתיים, ואי אפשר לבטל השתתפות" };
+    }
+    // Already out: a repeated or double-sent cancel changes nothing.
+    if (["cancelled", "not_attending"].includes(registration.status)) return { status: 200, orgId: match.org_id, pushes: [] };
+    const seated = ["attending", "payment_pending"].includes(registration.status);
+    if (seated && await gamesStarted(client, matchId)) {
+      return { status: 409, code: "games_started", error: "המשחקים כבר התחילו — אי אפשר לבטל מהאפליקציה. דברו עם המנהל" };
+    }
+    const pushes = await leaveRound(client, match, registration, { reason: reason || "לא צוינה סיבה", actorId: playerId });
+    return { status: 200, orgId: match.org_id, pushes };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  pushRecorded(outcome.pushes);
+  res.json(await getMatchBundle(matchId, false, outcome.orgId, playerId));
 }));
 
 // ---- Player-facing monthly subscription signup ----

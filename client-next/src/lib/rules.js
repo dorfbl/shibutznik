@@ -37,8 +37,9 @@ export function closedReason(match, player) {
 export const LIVE_REG = ["attending", "payment_pending", "standby"];
 export const SEAT = ["attending", "payment_pending"];
 
-// The player's own path through a fixture.
-export function myPath(reg, player) {
+// The player's own path through a fixture. `bundle` (optional) adds the
+// round's context: how full it is, whether it was postponed, credit use.
+export function myPath(reg, player, bundle = null) {
   const member = Boolean(player?.is_monthly_member);
   const labels = member ? ["נרשמת", "מאושר"] : ["נרשמת", "תשלום", "מאושר"];
   const status = reg?.status;
@@ -50,20 +51,74 @@ export function myPath(reg, player) {
   if (!status) return { steps: mk(-1), tone: "", headline: "עוד לא נרשמת", caption: "החליקו את הכדור לשער כדי לשריין מקום." };
   if (status === "not_attending") return { steps: mk(0, "לא מגיע", true), tone: "flare", headline: "לא מגיע הפעם", caption: "סימנת שלא תגיע למחזור הזה." };
   if (status === "cancelled") {
+    const byDate = reg.reconfirm_state === "declined";
     return {
-      steps: mk(0, "בוטל", true), tone: "flare", headline: "ביטלת",
-      caption: reg.cancellation_review ? `הביטול טופל · ${reg.cancellation_review}` : "הביטול נשלח וממתין לטיפול המנהל."
+      steps: mk(0, "בוטל", true), tone: "flare", headline: byDate ? "לא מגיע במועד החדש" : "ביטלת",
+      caption: reg.cancellation_review
+        ? `הביטול טופל · ${reg.cancellation_review}`
+        : byDate
+          ? `המקום שלך שוחרר בגלל שינוי המועד.${paid ? " שילמת — המנהל יחליט על זיכוי." : ""}`
+          : "הביטול נשלח וממתין לטיפול המנהל."
     };
   }
   if (status === "standby") {
     const at = !member && paid ? 2 : 1;
+    const q = bundle?.queue;
+    // Before any pitch is complete, everyone is "waiting" — but not on a
+    // waiting list: the pitch opens once enough players have registered (A1-13).
+    if (bundle?.match?.status === "draft" && q && q.seated === 0 && !reg.held_on_standby) {
+      return {
+        steps: mk(Math.min(at, labels.length - 1), "נרשמת"), tone: "ice", headline: "נרשמת!",
+        caption: `המגרש נפתח כשיהיו ${q.capacity} נרשמים — כרגע ${q.registered}/${q.capacity}. נעדכן אותך ברגע שהוא נסגר.`
+      };
+    }
     return {
       steps: mk(Math.min(at, labels.length - 1), paid && !member ? "שולם · ממתין" : "בהמתנה"), tone: "ice", headline: "ברשימת ההמתנה",
-      caption: paid || member ? "כשיתפנה מקום תאושר אוטומטית." : "כשיתפנה מקום תתבקש לשלם."
+      caption: reg.held_on_standby
+        ? "המנהל העביר אותך להמתנה. אם יתפנה מקום — המנהל יחליט."
+        : paid || member ? "כשיתפנה מקום תאושר אוטומטית ותקבל הודעה." : "כשיתפנה מקום תקבל הודעה ותתבקש לשלם."
     };
   }
   if (status === "payment_pending") return { steps: mk(1, "ממתין לתשלום"), tone: "gold", headline: "יש לך מקום!", caption: "השלם תשלום כדי לסגור אותו סופית." };
-  return { steps: mk(labels.length), tone: "volt", headline: "אתה בפנים", caption: "רשום ומאושר. נתראה על הדשא." };
+  return {
+    steps: mk(labels.length), tone: "volt", headline: "אתה בפנים",
+    caption: "רשום ומאושר. נתראה על הדשא."
+  };
+}
+
+// What cancelling means for this player right now — shown before they
+// confirm, so nobody cancels on a wrong assumption (N-C03, N-D03). Only
+// describes the existing rules; it decides nothing.
+export function cancelConsequences(reg, player, bundle) {
+  const member = Boolean(player?.is_monthly_member);
+  const status = bundle?.match?.status;
+  const onTeam = Boolean(findAssignment(bundle, player?.id));
+  const lines = [];
+  if (reg?.status === "standby") {
+    lines.push("אתה ברשימת ההמתנה — תצא ממנה, ואף אחד לא נפגע.");
+  } else if (status === "teams_published" || (status === "teams_draft" && onTeam)) {
+    lines.push(onTeam
+      ? "ההרכבים כבר נבנו: הקבוצה שלך תישאר חסרה עד שהמנהל יכניס מחליף. המנהל יקבל הודעה."
+      : "ההרכבים כבר נבנו, והמנהל יקבל הודעה.");
+  } else {
+    lines.push("המקום שלך יעבור לבא בתור.");
+  }
+  if (member) lines.push("המנוי החודשי שלך לא משתנה.");
+  else if (reg?.paid_with_credit) lines.push("שילמת בזיכוי. הזיכוי לא חוזר אוטומטית — המנהל יחליט אם להחזיר אותו.");
+  else if (reg?.payment_confirmed) lines.push("שילמת על המחזור. הכסף לא מוחזר אוטומטית — המנהל יחליט אם לתת זיכוי למחזור הבא.");
+  else if (reg?.status === "payment_pending") lines.push("עוד לא שילמת, אז אין מה להחזיר.");
+  return lines.join("\n");
+}
+
+// Why a standby player isn't seated yet — for the admin's queue.
+export function waitReason(reg, bundle, position) {
+  if (reg.held_on_standby) return "הועבר להמתנה ע״י מנהל — לא ייכנס אוטומטית";
+  const q = bundle.queue;
+  const status = bundle.match.status;
+  if (status === "draft" && q && q.seated === 0) return `ממתין למגרש מלא: ${q.registered}/${q.capacity} נרשמים`;
+  if (status !== "draft") return "ההרכבים נבנו — נכנס רק אם תכניסו אותו";
+  if (q && q.registered % q.capacity !== 0) return `מקום ${position} בתור · מגרש נוסף נפתח כשיצטרפו עוד ${q.capacity - (q.registered % q.capacity)}`;
+  return `מקום ${position} בתור — ייכנס כשיתפנה מקום`;
 }
 
 export function findAssignment(bundle, playerId) {

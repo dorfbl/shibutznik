@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Check, Crown, Repeat, Search, UserMinus, UserPlus, 
 import { patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Field, Seg, Sheet } from "../../ui/kit.jsx";
-import { REG_LABEL, capacityOf } from "../../lib/rules.js";
+import { REG_LABEL, capacityOf, waitReason } from "../../lib/rules.js";
 import { PaymentLinkButton } from "./Admin.jsx";
 
 const TONE = { attending: "volt", payment_pending: "gold", standby: "ice", cancelled: "flare", not_attending: "" };
@@ -64,7 +64,9 @@ export function QueueSheet({ open, onClose }) {
                   <Avatar src={r.player_avatar_url} name={r.player_name} size="sm" />
                   <span className="grow">
                     <b>{r.player_name} {r.is_monthly_member && <Crown size={13} style={{ color: "var(--volt)", verticalAlign: -1 }} />}</b>
-                    <small>{r.cancellation_reason || (r.payment_confirmed && !r.is_monthly_member ? "שולם" : r.is_monthly_member ? "מנוי" : "חד־פעמי")}</small>
+                    <small>{r.cancellation_reason || (r.is_monthly_member ? "מנוי" : r.paid_with_credit ? "שולם בזיכוי" : r.payment_confirmed ? "שולם" : "חד־פעמי")}</small>
+                    {/* Why they're waiting — so the admin knows what would let them in. */}
+                    {view === "wait" && <small className="wait-reason">{waitReason(r, bundle, i + 1)}</small>}
                   </span>
                   <span className={`chip ${TONE[r.status]}`}>{REG_LABEL[r.status]}</span>
                 </motion.button>

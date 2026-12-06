@@ -59,12 +59,16 @@ test("two admins edit the same round at once: no silent lost update", async ({ b
   const ctxs = await Promise.all([1, 2].map(() => browser.newContext({ baseURL: "http://127.0.0.1:4217/next/", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "he-IL" })));
   const [A, B] = await Promise.all(ctxs.map((c) => c.newPage()));
   await adminHome(A, w.admin); await adminHome(B, w.admin2);
-  await A.getByRole("button", { name: "עריכת מחזור" }).click();
   await B.getByRole("button", { name: "עריכת מחזור" }).click();
   // A changes the place; B (form opened before A saved) changes the price.
-  await sheet(A).getByLabel("מיקום").fill("אולם הספורט החדש");
-  await sheet(A).getByRole("button", { name: "שמירה" }).click();
-  await toast(A, "המחזור עודכן");
+  // Since Batch 3 (D4) a round with registrants changes its place through
+  // "דחייה" — A uses that, as a plain venue change without reconfirmation.
+  await A.getByRole("button", { name: "דחייה" }).click();
+  const pp = A.locator(".sheet", { hasText: "תאריך חדש" });
+  await pp.getByLabel("מקום").fill("אולם הספורט החדש");
+  await pp.getByRole("switch").filter({ hasText: "לבקש אישור הגעה מחדש" }).click();
+  await pp.getByRole("button", { name: "דחיית המחזור" }).click();
+  await toast(A, "המחזור נדחה");
   await sheet(B).getByLabel("מחיר לחד־פעמי (₪)").fill("35");
   await sheet(B).getByRole("button", { name: "שמירה" }).click();
   await toast(B, "המחזור עודכן");

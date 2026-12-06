@@ -126,7 +126,7 @@ function Shell() {
       </nav>
 
       <ProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
-      <InboxSheet open={inboxOpen} onClose={() => setInboxOpen(false)} todos={todos} />
+      <InboxSheet open={inboxOpen} onClose={() => setInboxOpen(false)} todos={todos} goTab={(t) => { setInboxOpen(false); setTab(t); }} />
     </div>
   );
 }

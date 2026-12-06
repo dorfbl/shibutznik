@@ -16,10 +16,13 @@ test("publish lineups, then postpone the round (rain) — nothing else may chang
   const before = snapshot(b);
   await adminHome(page);
   const f = flow(page, "Admin · postpone a round (rain)", "experienced admin");
-  await f.tap(page.getByRole("button", { name: "עריכת מחזור" }), { sheet: true });
-  await f.type(sheet(page).getByLabel("תאריך"), "2026-12-10");
-  await f.type(sheet(page).getByLabel("שעה"), "21:30");
-  await f.tap(sheet(page).getByRole("button", { name: "שמירה" }));
+  // Since Batch 3 (D4) postponing is its own action ("דחייה"), with
+  // reconfirmation on by default; the measured steps follow that flow.
+  await f.tap(page.getByRole("button", { name: "דחייה" }), { sheet: true });
+  const pp = page.locator(".sheet", { hasText: "תאריך חדש" });
+  await f.type(pp.getByLabel("תאריך חדש"), "2026-12-10");
+  await f.type(pp.getByLabel("שעה"), "21:30");
+  await f.tap(pp.getByRole("button", { name: "דחיית המחזור" }));
   await page.waitForTimeout(1500);
   f.done();
   const after = await bundle();
@@ -57,7 +60,8 @@ test("re-collecting confirmations after a postponement", async ({ page }) => {
   const round = await page.locator("main").innerText();
   await page.locator("button.li", { hasText: "נרשמים ותור" }).click();
   const queue = await sheet(page).innerText();
-  const has = /אישור מחדש|איפוס|לאשר שוב|reconfirm/i.test(round + queue);
+  // Batch 3 wording: "אישורי הגעה למועד החדש" panel / "לבקש אישור הגעה מחדש".
+  const has = /אישור מחדש|איפוס|לאשר שוב|reconfirm|אישורי הגעה למועד החדש|אישור הגעה מחדש/i.test(round + queue);
   coverage("Postponement", "Reset attendance confirmations and collect new ones", has ? "passed" : "blocked", has ? "" : "No such action exists in the UI or API.");
   if (!has) finding({
     id: "N-D02", area: "Fixture · postponement", severity: "medium", persona: "experienced admin",
@@ -76,6 +80,12 @@ test("member cancels after lineups were published", async ({ page, browser }) =>
   const me = W().members.find((m) => team.players.some((p) => p.id === m.id)) || [...W().members, ...W().ones].find((p) => p.id === team.players[0].id);
   const firstStandby = b.registrations.filter((r) => r.status === "standby").sort((x, y) => new Date(x.requested_at) - new Date(y.requested_at))[0];
   await login(page, me.phone);
+  // After the postponement above the player is first asked to reconfirm;
+  // they confirm, then later cancel (the scenario under test).
+  if (await page.locator("#reconfirm").isVisible().catch(() => false)) {
+    await page.locator("#reconfirm").getByRole("button", { name: "מגיע" }).click();
+    await page.waitForTimeout(1200);
+  }
   await ticket(page).getByRole("button", { name: "ביטול השתתפות" }).click();
   const confirmText = await sheet(page).innerText();
   await shot(page, "a04-cancel-after-publish");

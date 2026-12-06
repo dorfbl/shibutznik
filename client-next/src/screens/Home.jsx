@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { BellRing, CalendarDays, Clock, Crown, CreditCard, ExternalLink, Flag, MapPin, Megaphone, Sparkles, X } from "lucide-react";
+import { BellRing, CalendarClock, CalendarDays, Check, Clock, Crown, CreditCard, ExternalLink, Flag, Lock, MapPin, Megaphone, Sparkles, X } from "lucide-react";
 import { api, post } from "../lib/api.js";
 import { useApp } from "../lib/store.jsx";
 import { Btn, Flip, Jersey, Path, Reveal, SeatRing, SwipeCommit, burst, Shirt } from "../ui/kit.jsx";
-import { canRegister, closedReason, findAssignment, isRoundOver, myPath, teamsVisible, LIVE_REG } from "../lib/rules.js";
+import { canRegister, cancelConsequences, closedReason, findAssignment, isRoundOver, myPath, teamsVisible, LIVE_REG, SEAT } from "../lib/rules.js";
 import { dayNum, hhmm, monthDay, monthLabel, shekel, shortDate, HE_DAYS_SHORT, parts } from "../lib/format.js";
 import { PlayerStatsSheet } from "./Stats.jsx";
 import { pushState, enablePush } from "./Profile.jsx";
@@ -34,7 +34,11 @@ function FixtureTicket({ bundle, user }) {
   const reg = bundle.registrations?.find((r) => r.player_id === user.id);
   const open = canRegister(match, user);
   const signedUp = LIVE_REG.includes(reg?.status);
-  const path = myPath(reg, user);
+  const path = myPath(reg, user, bundle);
+  // Seated players can't cancel themselves once games are being recorded (N-E03).
+  const locked = bundle.gamesStarted && SEAT.includes(reg?.status);
+  const moved = Boolean(match.previous_match_date);
+  const askReconfirm = reg?.reconfirm_state === "pending" && signedUp;
   const over = isRoundOver(match.status);
 
   async function register(attending) {
@@ -45,12 +49,24 @@ function FixtureTicket({ bundle, user }) {
     const mineNow = res.registrations?.find((r) => r.player_id === user.id);
     if (mineNow?.status === "attending" && before !== "attending") { celebrate("בפנים!", "var(--volt)", "המקום שלך שמור"); burst(); }
     else if (mineNow?.status === "payment_pending") { celebrate("יש מקום!", "#ffc233", "נשאר רק לשלם"); burst("#ffc233"); }
+    else if (res.match?.status === "draft" && res.queue && res.queue.seated === 0) toast(`נרשמת! המגרש נפתח כשיהיו ${res.queue.capacity} נרשמים (${res.queue.registered}/${res.queue.capacity})`);
     else toast("נרשמת! אתה ברשימת ההמתנה");
   }
   async function cancel() {
-    const reason = await confirm({ kicker: "ביטול השתתפות", title: "לבטל את ההגעה?", text: "המקום שלך יעבור לבא בתור.", input: "סיבה (לא חובה)", danger: true, confirmLabel: "החליקו לביטול" });
+    const reason = await confirm({ kicker: "ביטול השתתפות", title: "לבטל את ההגעה?", text: cancelConsequences(reg, user, bundle), input: "סיבה (לא חובה)", danger: true, confirmLabel: "החליקו לביטול" });
     if (reason === false) return;
     await run(() => post(`/api/matches/${match.id}/cancel`, { reason: typeof reason === "string" ? reason : "" }), { ok: "הביטול נשלח" });
+  }
+  async function reconfirm(attending) {
+    if (!attending) {
+      const ok = await confirm({
+        kicker: "המחזור נדחה", title: "לא יכול במועד החדש?",
+        text: `המקום שלך ישוחרר. זה לא ביטול שלך — המועד השתנה.${reg?.payment_confirmed && !user.is_monthly_member ? "\nשילמת: המנהל יחליט על זיכוי. שום דבר לא מוחזר אוטומטית." : ""}`,
+        danger: true, swipe: false, confirmLabel: "לא אגיע במועד החדש", cancelLabel: "חזרה"
+      });
+      if (!ok) return;
+    }
+    await run(() => post(`/api/matches/${match.id}/reconfirm`, { attending }), { ok: attending ? "מעולה — אישרת הגעה למועד החדש" : "עדכנו את המנהל" });
   }
 
   // Seat ring only when the roster is public (otherwise we don't know the count).
@@ -81,6 +97,12 @@ function FixtureTicket({ bundle, user }) {
             </div>
           </div>
         </div>
+        {moved && (
+          <div className="banner" style={{ background: "var(--gold-dim)" }}>
+            <CalendarClock size={18} style={{ flex: "none", color: "var(--gold)" }} />
+            <span><b style={{ color: "var(--gold)" }}>המחזור נדחה</b> · היה <s>{monthDay(match.previous_match_date)} {hhmm(match.previous_starts_at)}{match.previous_location && match.previous_location !== match.location ? ` · ${match.previous_location}` : ""}</s></span>
+          </div>
+        )}
         {match.banner && <div className="banner"><Megaphone size={18} style={{ flex: "none" }} />{match.banner}</div>}
       </div>
       <div className="ticket-stub stack lg">
@@ -90,7 +112,10 @@ function FixtureTicket({ bundle, user }) {
             <div className={`title sm`} style={{ color: path.tone ? `var(--${path.tone})` : undefined }}>{path.headline}</div>
             <Path steps={path.steps} />
             <span className="muted small">{path.caption}</span>
-            {myWait > 0 && <span className="chip ice" style={{ justifySelf: "start" }}>#{myWait} בתור ההמתנה</span>}
+            {/* Paid with a credit — visible in every state, not only once seated (N-C04). */}
+            {signedUp && reg?.paid_with_credit && <span className="chip gold" style={{ justifySelf: "start" }}><Sparkles size={14} /> שולם בזיכוי</span>}
+            {/* Before the first pitch fills there is no waiting list yet — only "x/15". */}
+            {myWait > 0 && !(match.status === "draft" && bundle.queue?.seated === 0) && <span className="chip ice" style={{ justifySelf: "start" }}>#{myWait} בתור ההמתנה</span>}
           </div>
           {playing && signedUp && reg?.status !== "standby" && (
             <SeatRing total={capacity} filled={Math.min(playing.length, capacity)} mine={myPos} label="מקומות" />
@@ -103,7 +128,23 @@ function FixtureTicket({ bundle, user }) {
             <button className="btn ghost sm" onClick={() => register(false)} style={{ justifySelf: "center" }}><X size={16} /> לא מגיע הפעם</button>
           </div>
         )}
-        {open && signedUp && <button className="btn danger sm" onClick={cancel} style={{ justifySelf: "start" }}>ביטול השתתפות</button>}
+        {askReconfirm && (
+          <div className="slab tight stack" style={{ background: "var(--gold-dim)", borderColor: "transparent" }} id="reconfirm">
+            <b>המחזור נדחה — מגיעים במועד החדש?</b>
+            <span className="muted small">
+              {monthDay(match.match_date)} {hhmm(match.starts_at)}{match.location ? ` · ${match.location}` : ""}
+              {match.reconfirm_deadline ? ` · לאשר עד ${new Date(match.reconfirm_deadline).toLocaleString("he-IL", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}
+              {reg?.payment_confirmed && !user.is_monthly_member ? " · התשלום שלך נשמר" : ""}
+            </span>
+            <div className="row">
+              <Btn className="primary grow" onClick={() => reconfirm(true)}><Check size={16} /> מגיע</Btn>
+              <Btn className="ghost grow" onClick={() => reconfirm(false)}>לא יכול במועד החדש</Btn>
+            </div>
+          </div>
+        )}
+        {reg?.reconfirm_state === "confirmed" && signedUp && <div className="chip volt" style={{ justifySelf: "start" }}><Check size={14} /> אישרת הגעה למועד החדש</div>}
+        {signedUp && locked && <div className="chip" style={{ justifySelf: "start" }}><Lock size={14} /> המשחקים התחילו — לביטול דברו עם המנהל</div>}
+        {open && signedUp && !locked && !askReconfirm && <button className="btn danger sm" onClick={cancel} style={{ justifySelf: "start" }}>ביטול השתתפות</button>}
         {!open && !signedUp && <div className="chip" style={{ justifySelf: "start" }}>{over ? <Flag size={14} /> : <BellRing size={14} />} {closedReason(match, user)}</div>}
       </div>
     </Reveal>

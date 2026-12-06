@@ -43,7 +43,13 @@ export function useTodos({ goTab }) {
   };
 }
 
-export function InboxSheet({ open, onClose, todos }) {
+// System notices link straight to where the next step is.
+const NOTICE_CTA = {
+  promotion: ["לכרטיס ולתשלום", "home"], lineup_change: ["להרכב שלי", "home"], postponed: ["למחזור", "home"],
+  reconfirm_declined: ["למחזור", "home"], late_cancel: ["למסך המחזור", "admin"]
+};
+
+export function InboxSheet({ open, onClose, todos, goTab }) {
   const { data, run, loadAdmin, isStaff } = useApp();
   useEffect(() => {
     if (!open) return;
@@ -82,6 +88,9 @@ export function InboxSheet({ open, onClose, todos }) {
                   <b>{n.title}</b>
                   <div className="muted small" style={{ whiteSpace: "pre-line" }}>{n.body}</div>
                   <small className="muted">{ago(n.created_at)}</small>
+                  {NOTICE_CTA[n.kind] && goTab && (
+                    <div><button className="btn primary xs" style={{ marginTop: 6 }} onClick={() => goTab(NOTICE_CTA[n.kind][1])}>{NOTICE_CTA[n.kind][0]} <ChevronLeft size={14} /></button></div>
+                  )}
                 </div>
                 <button className="btn ghost xs icon" aria-label="מחיקה" onClick={() => run(() => del(`/api/notifications/${n.id}`), { reloadAdmin: false })}><Trash2 size={14} /></button>
               </motion.div>
