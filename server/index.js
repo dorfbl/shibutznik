@@ -2018,35 +2018,88 @@ app.post("/api/admin/matches", asyncRoute(async (req, res) => {
   res.status(201).json(await getMatchBundle(rows[0].id, true, orgId));
 }));
 
+// Fields an edit may guard with "expect" (see the PATCH below), read back in
+// the same text form the client edits them in.
+const MATCH_EXPECT_FIELDS = {
+  title: "title",
+  match_date: "to_char(match_date, 'YYYY-MM-DD')",
+  starts_at: "to_char(starts_at, 'HH24:MI')",
+  location: "location",
+  status: "status::text",
+  members_can_register: "members_can_register::text",
+  one_timers_can_register: "one_timers_can_register::text",
+  roster_published: "roster_published::text",
+  teams_per_pitch: "teams_per_pitch::text",
+  players_per_team: "players_per_team::text",
+  one_time_price: "one_time_price::text",
+  payment_link: "COALESCE(payment_link, '')",
+  banner: "COALESCE(banner, '')"
+};
+
 app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
   const { matchId } = req.params;
   const { title, match_date, starts_at, location, status, members_can_register, one_timers_can_register, roster_published, approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner } = req.body;
+  // Optional optimistic-concurrency guard: { field: value-the-editor-saw }.
+  // If another admin changed any of those fields since, nothing is written
+  // and the caller gets 409 with the current values, so a second editor can
+  // never silently undo the first one's change. Fields not listed are not
+  // checked, so two admins editing different fields both succeed.
+  const expect = req.body.expect && typeof req.body.expect === "object" ? req.body.expect : null;
   const orgId = req.user.org_id;
-  const { rows: before } = await query("SELECT * FROM matches WHERE id = $1 AND org_id = $2", [matchId, orgId]);
-  if (!before[0]) return res.status(404).json({ error: "משחק לא נמצא" });
-  const { rows } = await query(
-    `UPDATE matches SET
-      title = COALESCE($2, title),
-      match_date = COALESCE($3, match_date),
-      starts_at = COALESCE($4, starts_at),
-      location = COALESCE($5, location),
-      status = COALESCE($6::match_status, status),
-      -- Independent of status: an admin may open either audience at any stage.
-      members_can_register = COALESCE($7::boolean, members_can_register),
-      one_timers_can_register = COALESCE($8::boolean, one_timers_can_register),
-      roster_published = COALESCE($9::boolean, roster_published),
-      approved_pitch_count = COALESCE($10, approved_pitch_count),
-      teams_per_pitch = COALESCE($11, teams_per_pitch),
-      players_per_team = COALESCE($12, players_per_team),
-      one_time_price = COALESCE($13, one_time_price),
-      payment_link = COALESCE($14, payment_link),
-      banner = COALESCE($15, banner)
-     WHERE id = $1 AND org_id = $16
-     RETURNING *`,
-    [matchId, title, match_date, starts_at, location, status,
-     members_can_register ?? null, one_timers_can_register ?? null, roster_published ?? null,
-     approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner, orgId]
-  );
+  const outcome = await withClient(async (client) => {
+    const { rows: before } = await client.query("SELECT * FROM matches WHERE id = $1 AND org_id = $2 FOR UPDATE", [matchId, orgId]);
+    if (!before[0]) return { status: 404 };
+    if (expect) {
+      const keys = Object.keys(expect).filter((key) => MATCH_EXPECT_FIELDS[key]);
+      if (keys.length) {
+        const { rows: current } = await client.query(
+          `SELECT ${keys.map((key) => `${MATCH_EXPECT_FIELDS[key]} AS "${key}"`).join(", ")} FROM matches WHERE id = $1`,
+          [matchId]
+        );
+        // match_date is compared as the same Date the API sends out (the
+        // client echoes back exactly what it received), so time zones can't
+        // produce a false conflict.
+        const same = (key) => (key === "match_date"
+          ? new Date(expect[key]).getTime() === new Date(before[0].match_date).getTime()
+            || String(current[0][key]) === String(expect[key])
+          : String(current[0][key] ?? "") === String(expect[key] ?? ""));
+        const changed = keys.filter((key) => !same(key));
+        if (changed.length) return { status: 409, changed, current: Object.fromEntries(changed.map((key) => [key, current[0][key]])) };
+      }
+    }
+    const { rows } = await client.query(
+      `UPDATE matches SET
+        title = COALESCE($2, title),
+        match_date = COALESCE($3, match_date),
+        starts_at = COALESCE($4, starts_at),
+        location = COALESCE($5, location),
+        status = COALESCE($6::match_status, status),
+        -- Independent of status: an admin may open either audience at any stage.
+        members_can_register = COALESCE($7::boolean, members_can_register),
+        one_timers_can_register = COALESCE($8::boolean, one_timers_can_register),
+        roster_published = COALESCE($9::boolean, roster_published),
+        approved_pitch_count = COALESCE($10, approved_pitch_count),
+        teams_per_pitch = COALESCE($11, teams_per_pitch),
+        players_per_team = COALESCE($12, players_per_team),
+        one_time_price = COALESCE($13, one_time_price),
+        payment_link = COALESCE($14, payment_link),
+        banner = COALESCE($15, banner)
+       WHERE id = $1 AND org_id = $16
+       RETURNING *`,
+      [matchId, title, match_date, starts_at, location, status,
+       members_can_register ?? null, one_timers_can_register ?? null, roster_published ?? null,
+       approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner, orgId]
+    );
+    return { status: 200, before, rows };
+  });
+  if (outcome.status === 404) return res.status(404).json({ error: "משחק לא נמצא" });
+  if (outcome.status === 409) {
+    return res.status(409).json({
+      error: "מנהל אחר עדכן את המחזור בינתיים — השינוי שלך לא נשמר. המסך התעדכן, בדקו ונסו שוב",
+      code: "conflict", changed: outcome.changed, current: outcome.current
+    });
+  }
+  const { before, rows } = outcome;
   if (approved_pitch_count || teams_per_pitch) await setupPitches(matchId, rows[0].approved_pitch_count, rows[0].teams_per_pitch, orgId);
   if (teams_per_pitch || players_per_team) await rebalanceRegistrationQueue(matchId);
   await query(
@@ -2075,20 +2128,29 @@ app.post("/api/admin/matches/:matchId/registrations", asyncRoute(async (req, res
   );
   if (!playerRows[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
   // A one-timer placed straight into "attending" with a credit available
-  // spends it here instead of needing a manual payment confirmation.
-  const useCredit = nextStatus === "attending" && !playerRows[0].is_monthly_member && playerRows[0].credits > 0;
-  const paymentConfirmed = Boolean(playerRows[0].is_monthly_member) || useCredit;
+  // spends it here instead of needing a manual payment confirmation. The
+  // player row is locked and the credit is taken by a conditional UPDATE, so
+  // a double tap or two admins adding the same player spend at most one.
   await withClient(async (client) => {
+    await client.query("SELECT id FROM players WHERE id = $1 FOR UPDATE", [playerId]);
+    const { rows: existingRows } = await client.query(
+      "SELECT status, payment_confirmed FROM registrations WHERE org_id = $1 AND match_id = $2 AND player_id = $3",
+      [orgId, matchId, playerId]
+    );
+    const existing = existingRows[0];
+    const alreadyPaid = Boolean(existing?.payment_confirmed) && ["attending", "payment_pending", "standby"].includes(existing?.status);
+    const useCredit = nextStatus === "attending" && !playerRows[0].is_monthly_member && !alreadyPaid
+      && await spendCredit(client, playerId);
+    const paymentConfirmed = Boolean(playerRows[0].is_monthly_member) || alreadyPaid || useCredit;
     await client.query(
       `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (org_id, match_id, player_id)
        DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, requested_at = now(),
-         cancellation_reason = NULL, cancellation_review = NULL`,
+         cancellation_reason = NULL, cancellation_review = NULL, held_on_standby = false`,
       [orgId, matchId, playerId, nextStatus, paymentConfirmed]
     );
     if (useCredit) {
-      await client.query("UPDATE players SET credits = credits - 1 WHERE id = $1 AND credits > 0", [playerId]);
       await client.query(
         `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
          VALUES ($1, $2, 'credit_used', 'player', $3, $4)`,
@@ -2126,7 +2188,7 @@ app.post("/api/admin/matches/:matchId/bench", asyncRoute(async (req, res) => {
       `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
        VALUES ($1, $2, $3, 'attending', false)
        ON CONFLICT (org_id, match_id, player_id)
-       DO UPDATE SET status = 'attending'`,
+       DO UPDATE SET status = 'attending', held_on_standby = false`,
       [orgId, matchId, playerId]
     );
     await client.query(
@@ -2149,7 +2211,9 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
       status = COALESCE($2::registration_status, status),
       payment_confirmed = COALESCE($3, payment_confirmed),
       cancellation_reason = COALESCE($4, cancellation_reason),
-      cancellation_review = COALESCE($5, cancellation_review)
+      cancellation_review = COALESCE($5, cancellation_review),
+      -- Any explicit status change by an admin replaces an earlier hold.
+      held_on_standby = CASE WHEN $2::registration_status IS NULL THEN held_on_standby ELSE $2::registration_status = 'standby' AND held_on_standby END
      WHERE id = $1 AND org_id = $6
      RETURNING *`,
     [registrationId, status, payment_confirmed, cancellation_reason, cancellation_review, orgId]
@@ -2188,13 +2252,13 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
 }));
 
 // Bench a registration — confirmed or already out (cancelled/not_attending)
-// — without fully removing it. Merely flipping status to 'standby' would
-// get silently overwritten the next time anything else on this match
-// triggers rebalanceRegistrationQueue, since that always re-derives status
-// from requested_at order alone (see its own comments, and the identical
-// trick in replace-with-standby below). Pushing requested_at to "now" bakes
-// the demotion into the ordering data itself: it puts them at the back of
-// the line, which is exactly where "moved to standby" should land them.
+// — without fully removing it. The registration is marked held_on_standby:
+// the automatic queue (rebalanceRegistrationQueue) never seats a held
+// registration by itself, so the admin's decision sticks even for monthly
+// members and players who already paid (they used to be pulled straight
+// back as "ready" players). requested_at moves to "now" so they also sit at
+// the back of the line. Payment is kept as it was: being benched is not a
+// refund, and the admin still needs to see who paid.
 app.post("/api/admin/registrations/:registrationId/standby", asyncRoute(async (req, res) => {
   const { registrationId } = req.params;
   const orgId = req.user.org_id;
@@ -2209,19 +2273,20 @@ app.post("/api/admin/registrations/:registrationId/standby", asyncRoute(async (r
   if (registration.status === "standby") return res.status(400).json({ error: "השחקן כבר ברשימת ההמתנה" });
 
   const wasOnFixture = ["attending", "payment_pending"].includes(registration.status);
-  const isMonthly = Boolean(registration.is_monthly_member);
   const { rows: updated } = await query(
     `UPDATE registrations SET
       status = 'standby',
-      payment_confirmed = $2,
+      held_on_standby = true,
       requested_at = now(),
       cancellation_reason = NULL,
       cancellation_review = NULL
      WHERE id = $1
      RETURNING *`,
-    [registrationId, isMonthly]
+    [registrationId]
   );
   if (wasOnFixture) await releaseFromTeams(registration.match_id, registration.player_id);
+  // The freed seat goes to the next in line by the normal rules.
+  await rebalanceRegistrationQueue(registration.match_id);
 
   await query(
     `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
@@ -2282,7 +2347,7 @@ app.post("/api/admin/matches/:matchId/registrations/replace-with-standby", async
   const incomingReady = Boolean(standby.is_monthly_member || standby.payment_confirmed);
   const incomingStatus = incomingReady ? "attending" : "payment_pending";
   await query(
-    `UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3, requested_at = $4
+    `UPDATE registrations SET status = $2::registration_status, payment_confirmed = $3, requested_at = $4, held_on_standby = false
      WHERE id = $1`,
     [standby.id, incomingStatus, incomingReady, approved.requested_at]
   );
@@ -2293,15 +2358,12 @@ app.post("/api/admin/matches/:matchId/registrations/replace-with-standby", async
       [approved.id, "הוחלף בשחקן מרשימת ההמתנה"]
     );
   } else {
-    // Dropping to standby, not cancelling — payment_confirmed resets too
-    // (unless a monthly member, who's always "ready" regardless), so a
-    // one-timer bumped to standby doesn't keep counting as an already-paid,
-    // ready seat that some later, unrelated rebalance could pull straight
-    // back into attending ahead of everyone else actually waiting.
-    const outgoingIsMonthly = Boolean(approved.is_monthly_member);
+    // Dropping to standby, not cancelling — held there (held_on_standby),
+    // so no later, unrelated rebalance pulls them back into a seat as a
+    // "ready" player. Payment is kept: benching is not a refund.
     await query(
-      `UPDATE registrations SET status = 'standby', payment_confirmed = $2, requested_at = $3 WHERE id = $1`,
-      [approved.id, outgoingIsMonthly, standby.requested_at]
+      `UPDATE registrations SET status = 'standby', held_on_standby = true, requested_at = $2 WHERE id = $1`,
+      [approved.id, standby.requested_at]
     );
   }
   // Whoever ends up not holding a confirmed slot loses any team seat too —
@@ -2354,6 +2416,9 @@ app.patch("/api/admin/matches/:matchId/registrations/reorder", asyncRoute(async 
     for (let index = 0; index < ids.length; index += 1) {
       await client.query("UPDATE registrations SET requested_at = $2 WHERE id = $1", [ids[index], new Date(base + index * 1000)]);
     }
+    // Moving someone by hand is a new explicit decision: it replaces an
+    // earlier "keep on standby".
+    await client.query("UPDATE registrations SET held_on_standby = false WHERE id = $1", [registrationId]);
   });
   await rebalanceRegistrationQueue(matchId);
   await query(
@@ -2675,13 +2740,14 @@ app.post("/api/admin/pitches/:pitchId/games", asyncRoute(async (req, res) => {
   }
   const { rows: pitchRows } = await query("SELECT 1 FROM pitches WHERE id = $1 AND org_id = $2", [pitchId, orgId]);
   if (!pitchRows[0]) return res.status(404).json({ error: "מגרש לא נמצא" });
-  const { rows: orderRows } = await query("SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM game_results WHERE pitch_id = $1", [pitchId]);
   const game = await withClient(async (client) => {
+    // Serialise with live recording on the same pitch so sort_order stays unique.
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
     const { rows } = await client.query(
       `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, team_a_goals, team_b_goals, ended_by, sort_order, penalty_winner_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1, $8)
        RETURNING *`,
-      [orgId, pitchId, teamAId, teamBId, Number(teamAGoals || 0), Number(teamBGoals || 0), endedBy || "time", orderRows[0].next_order, penaltyWinnerId || null]
+      [orgId, pitchId, teamAId, teamBId, Number(teamAGoals || 0), Number(teamBGoals || 0), endedBy || "time", penaltyWinnerId || null]
     );
     for (const event of events || []) {
       // An own goal needs only the team it counts for; any other goal a scorer.
@@ -2976,7 +3042,7 @@ async function rebalanceRegistrationQueue(matchId) {
   if (!capacity) return;
 
   const { rows: registrations } = await query(
-    `SELECT r.id, r.status, r.payment_confirmed, r.requested_at, p.is_monthly_member
+    `SELECT r.id, r.status, r.payment_confirmed, r.requested_at, r.held_on_standby, p.is_monthly_member
      FROM registrations r
      JOIN players p ON p.id = r.player_id
      WHERE r.match_id = $1
@@ -3031,7 +3097,9 @@ async function rebalanceRegistrationQueue(matchId) {
     // If capacity shrank below the current holders, ready ones keep priority.
     .sort((a, b) => Number(isReady(b)) - Number(isReady(a)) || byRequested(a, b))
     .slice(0, completeGroupSlots);
-  const waiting = registrations.filter((registration) => !holders.includes(registration));
+  // Players an admin explicitly parked on standby are never seated
+  // automatically — only another admin action moves them.
+  const waiting = registrations.filter((registration) => !holders.includes(registration) && !registration.held_on_standby);
   const freeSlots = Math.max(0, completeGroupSlots - holders.length);
   const newcomers = [
     ...waiting.filter(isReady).sort(byRequested),
@@ -3069,6 +3137,18 @@ async function releaseFromTeams(matchId, playerId) {
     [matchId, playerId]
   );
   return rows;
+}
+
+// Spend one of the player's credits inside the caller's transaction.
+// True only if a credit was actually there to take: the conditional UPDATE
+// is the single source of truth, so two concurrent spends can never both
+// succeed on the same credit.
+async function spendCredit(client, playerId) {
+  const { rowCount } = await client.query(
+    "UPDATE players SET credits = credits - 1 WHERE id = $1 AND credits > 0",
+    [playerId]
+  );
+  return rowCount === 1;
 }
 
 async function matchIdForPitch(pitchId) {
@@ -3114,17 +3194,32 @@ app.post("/api/matches/:matchId/register", asyncRoute(async (req, res) => {
   // A one-timer with a credit (granted earlier from an approved
   // cancellation) spends it here instead of going through payment_pending —
   // the registration is marked paid immediately, same as a monthly member.
-  const useCredit = attending && !guard.is_monthly_member && guard.credits > 0;
-  await withClient(async (client) => {
+  //
+  // Concurrency: the player row is locked for the whole transaction, so two
+  // registrations racing (two rounds at once, a double tap, a retry) are
+  // serialised. The credit is only counted as spent when the conditional
+  // decrement actually succeeds — never from a balance read earlier.
+  const changed = await withClient(async (client) => {
+    await client.query("SELECT id FROM players WHERE id = $1 FOR UPDATE", [playerId]);
+    const { rows: existingRows } = await client.query(
+      "SELECT status, payment_confirmed FROM registrations WHERE org_id = $1 AND match_id = $2 AND player_id = $3",
+      [orgId, matchId, playerId]
+    );
+    const existing = existingRows[0];
+    // Repeating the same answer is a no-op: an active registration keeps its
+    // place in line and its payment, and a second credit is never spent.
+    const active = existing && ["attending", "payment_pending", "standby"].includes(existing.status);
+    if (attending ? active : existing?.status === "not_attending") return false;
+    const useCredit = attending && !guard.is_monthly_member && await spendCredit(client, playerId);
     await client.query(
       `INSERT INTO registrations (org_id, match_id, player_id, status, payment_confirmed)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (org_id, match_id, player_id)
-       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, requested_at = now(), payment_link_sent_at = NULL`,
+       DO UPDATE SET status = EXCLUDED.status, payment_confirmed = EXCLUDED.payment_confirmed, requested_at = now(),
+         payment_link_sent_at = NULL, held_on_standby = false`,
       [orgId, matchId, playerId, status, useCredit]
     );
     if (useCredit) {
-      await client.query("UPDATE players SET credits = credits - 1 WHERE id = $1 AND credits > 0", [playerId]);
       await client.query(
         `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
          VALUES ($1, $2, 'credit_used', 'player', $2, $3)`,
@@ -3136,7 +3231,9 @@ app.post("/api/matches/:matchId/register", asyncRoute(async (req, res) => {
        VALUES ($1, $2, $3, 'registration', $4, $5)`,
       [orgId, playerId, attending ? "player_attending" : "player_not_attending", matchId, JSON.stringify({ status })]
     );
+    return true;
   });
+  if (!changed) return res.json(await getMatchBundle(matchId, false, orgId, playerId));
   await rebalanceRegistrationQueue(matchId);
   res.json(await getMatchBundle(matchId, false, orgId, playerId));
 }));
@@ -3389,22 +3486,45 @@ app.post("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
     [pitchId, [teamAId, teamBId]]
   );
   if (teamRows.length !== 2) return res.status(400).json({ error: "הקבוצות חייבות להיות מהמגרש הזה" });
-  const { rows: orderRows } = await query(
-    "SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM game_results WHERE pitch_id = $1",
-    [pitchId]
-  );
-  const { rows } = await query(
-    `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, sort_order)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING *`,
-    [user.org_id, pitchId, teamAId, teamBId, orderRows[0].next_order]
-  );
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, $2, 'player_add_game', 'game', $3, $4)`,
-    [user.org_id, user.id, rows[0].id, JSON.stringify(rows[0])]
-  );
-  res.status(201).json({ game: rows[0] });
+  // Several phones record the same pitch. The pitch row is locked so two
+  // kick-offs are serialised, then:
+  //  - a client that says which game it last saw (afterGameId, null = none)
+  //    is told 409 when another phone has already started a newer game;
+  //  - any client repeating the same pairing within a minute of a game that
+  //    has no goals yet (double tap, retry, older client) gets that game back
+  //    instead of a duplicate.
+  const outcome = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    const { rows: latestRows } = await client.query(
+      `SELECT g.*, (now() - g.created_at) < interval '60 seconds' AS recent,
+         (SELECT COUNT(*)::int FROM goal_events ge WHERE ge.game_id = g.id) AS goal_count
+       FROM game_results g WHERE g.pitch_id = $1 ORDER BY g.sort_order DESC LIMIT 1`,
+      [pitchId]
+    );
+    const latest = latestRows[0];
+    const plain = (game) => { if (!game) return null; const { recent, goal_count: _count, ...rest } = game; return rest; };
+    const samePair = latest && [latest.team_a_id, latest.team_b_id].sort().join() === [teamAId, teamBId].sort().join();
+    if (samePair && latest.recent && latest.goal_count === 0) return { status: 200, game: plain(latest), existing: true };
+    if (Object.prototype.hasOwnProperty.call(req.body, "afterGameId") && (latest?.id || null) !== (req.body.afterGameId || null)) {
+      return { status: 409, game: plain(latest) };
+    }
+    const { rows } = await client.query(
+      `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, sort_order)
+       VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1)
+       RETURNING *`,
+      [user.org_id, pitchId, teamAId, teamBId]
+    );
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'player_add_game', 'game', $3, $4)`,
+      [user.org_id, user.id, rows[0].id, JSON.stringify(rows[0])]
+    );
+    return { status: 201, game: rows[0] };
+  });
+  if (outcome.status === 409) {
+    return res.status(409).json({ error: "משחק חדש כבר התחיל במגרש הזה מטלפון אחר — המסך התעדכן", code: "game_started", game: outcome.game });
+  }
+  res.status(outcome.status).json({ game: outcome.game, existing: Boolean(outcome.existing) });
 }));
 
 app.delete("/api/pitches/:pitchId/games/:gameId", asyncRoute(async (req, res) => {
@@ -3467,6 +3587,18 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
   const { rows: gameRows } = await query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2", [gameId, pitchId]);
   const game = gameRows[0];
   if (!game) return res.status(404).json({ error: "משחק לא נמצא" });
+  // Live clients send expectLatest: a goal is only for the game being
+  // played. If another phone started a newer game meanwhile, refuse (409)
+  // rather than silently changing the previous result. Checked again under
+  // the pitch lock below, so a kick-off racing this goal can't slip between.
+  const expectLatest = Boolean(req.body.expectLatest);
+  const staleGame = async (db) => {
+    if (!expectLatest) return false;
+    const { rows } = await db.query("SELECT id FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
+    return rows[0]?.id !== gameId;
+  };
+  const staleError = { error: "התחיל משחק חדש במגרש מטלפון אחר — השער לא נשמר. המסך התעדכן, נסו שוב", code: "stale_game" };
+  if (await staleGame({ query })) return res.status(409).json(staleError);
   let creditedTeamId;
   if (ownGoal) {
     if (teamId !== game.team_a_id && teamId !== game.team_b_id) {
@@ -3482,7 +3614,9 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
     creditedTeamId = scorerTeamRows[0]?.team_id;
     if (!creditedTeamId) return res.status(400).json({ error: "הכובש חייב להיות באחת משתי הקבוצות" });
   }
-  const { goal, updatedGame } = await withClient(async (client) => {
+  const result = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    if (await staleGame(client)) return null;
     const { rows: goalRows } = await client.query(
       `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
        VALUES ($1, $2, $3, $4, $5, $6)
@@ -3492,7 +3626,8 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
     const updated = await recomputeGameScore(client, gameId);
     return { goal: goalRows[0], updatedGame: updated };
   });
-  res.status(201).json({ goal, game: updatedGame });
+  if (!result) return res.status(409).json(staleError);
+  res.status(201).json({ goal: result.goal, game: result.updatedGame });
 }));
 
 app.delete("/api/pitches/:pitchId/games/:gameId/goals/:goalId", asyncRoute(async (req, res) => {

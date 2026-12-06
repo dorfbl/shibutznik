@@ -134,6 +134,8 @@ CREATE TABLE registrations (
   cancellation_review TEXT,
   payment_confirmed BOOLEAN NOT NULL DEFAULT false,
   payment_link_sent_at TIMESTAMPTZ,
+  -- An admin parked this player on standby (see 019): the queue never re-seats it.
+  held_on_standby BOOLEAN NOT NULL DEFAULT false,
   UNIQUE (org_id, match_id, player_id)
 );
 
@@ -176,7 +178,9 @@ CREATE TABLE game_results (
   ended_by TEXT NOT NULL DEFAULT 'time',
   sort_order INTEGER NOT NULL,
   -- A drawn game decided on penalties: the shoot-out winner (see 018).
-  penalty_winner_id UUID REFERENCES teams(id) ON DELETE SET NULL
+  penalty_winner_id UUID REFERENCES teams(id) ON DELETE SET NULL,
+  -- When the game was started (see 019): duplicate kick-off detection.
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE goal_events (

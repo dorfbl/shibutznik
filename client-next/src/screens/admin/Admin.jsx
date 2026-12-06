@@ -100,7 +100,8 @@ function Stages({ bundle, open }) {
   const regs = bundle.registrations;
   const count = (s) => regs.filter((r) => s.includes(r.status)).length;
   const seats = count(["attending", "payment_pending"]);
-  const setStatus = (status, ok) => run(() => patch(`/api/admin/matches/${m.id}`, { status }), { ok });
+  // expect: refuse if another admin already moved the round to another stage.
+  const setStatus = (status, ok) => run(() => patch(`/api/admin/matches/${m.id}`, { status, expect: { status: m.status } }), { ok });
 
   const body = {
     draft: (
@@ -195,7 +196,7 @@ function RegistrationSwitches({ match }) {
   const { run } = useApp();
   const offerPush = useOfferPush();
   async function flip(key, on) {
-    const r = await run(() => patch(`/api/admin/matches/${match.id}`, { [key]: on }), { ok: on ? "ההרשמה נפתחה" : "ההרשמה נסגרה" });
+    const r = await run(() => patch(`/api/admin/matches/${match.id}`, { [key]: on, expect: { [key]: String(Boolean(match[key])) } }), { ok: on ? "ההרשמה נפתחה" : "ההרשמה נסגרה" });
     if (r && on) {
       if (key === "members_can_register") offerPush("נפתחה הרשמה למנויים", "מנויים יקרים, כנסו לאפליקציה ואשרו הגעה למחזור הבא.", "members", "כל המנויים");
       else offerPush("נפתחה הרשמה לכניסה חד פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד פעמית.", "one_timers", "כל מי שאינו מנוי");
@@ -205,7 +206,7 @@ function RegistrationSwitches({ match }) {
     <div className="slab flat tight">
       <Toggle on={match.members_can_register} onChange={(v) => flip("members_can_register", v)} label="הרשמה למנויים" sub="מנויים נרשמים בלי תשלום" />
       <Toggle on={match.one_timers_can_register} onChange={(v) => flip("one_timers_can_register", v)} label="הרשמה לחד־פעמיים" sub={`${shekel(match.one_time_price)} למחזור`} />
-      <Toggle on={match.roster_published} onChange={(v) => run(() => patch(`/api/admin/matches/${match.id}`, { roster_published: v }), { ok: v ? "הרשימה גלויה לשחקנים" : "הרשימה הוסתרה" })} label="רשימת נרשמים גלויה" sub="השחקנים רואים מי מגיע" />
+      <Toggle on={match.roster_published} onChange={(v) => run(() => patch(`/api/admin/matches/${match.id}`, { roster_published: v, expect: { roster_published: String(Boolean(match.roster_published)) } }), { ok: v ? "הרשימה גלויה לשחקנים" : "הרשימה הוסתרה" })} label="רשימת נרשמים גלויה" sub="השחקנים רואים מי מגיע" />
     </div>
   );
 }
@@ -311,19 +312,39 @@ function FixtureSheet({ open, editing, onClose }) {
   const offerPush = useOfferPush();
   const blank = { title: "", match_date: nextSunday(), starts_at: "21:30", location: "", teams_per_pitch: 3, players_per_team: 5, one_time_price: 39, banner: "" };
   const [f, setF] = useState(blank);
+  // The round as it was when this edit started. Filled once per opening, so
+  // a background refresh never wipes what the admin is typing, and the save
+  // can tell the server which values the edit was based on.
+  const [seen, setSeen] = useState(null);
   useEffect(() => {
     if (!open) return;
+    setSeen(editing);
     setF(editing ? {
       title: editing.title, match_date: String(editing.match_date).slice(0, 10), starts_at: hhmm(editing.starts_at), location: editing.location || "",
       teams_per_pitch: editing.teams_per_pitch, players_per_team: editing.players_per_team, one_time_price: editing.one_time_price, banner: editing.banner || ""
     } : blank);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing]);
+  }, [open]);
   const set = (k) => (v) => setF({ ...f, [k]: v });
   async function save() {
     if (editing) {
-      const moved = f.match_date !== String(editing.match_date).slice(0, 10) || f.starts_at !== hhmm(editing.starts_at);
-      const r = await run(() => patch(`/api/admin/matches/${editing.id}`, f), { ok: "המחזור עודכן" });
+      const base = seen || editing;
+      const moved = f.match_date !== String(base.match_date).slice(0, 10) || f.starts_at !== hhmm(base.starts_at);
+      // Send only what this admin changed, with the value they started from:
+      // the server refuses (409) if someone else changed the same field
+      // meanwhile, and leaves fields they didn't touch alone.
+      const original = {
+        title: base.title, match_date: String(base.match_date).slice(0, 10), starts_at: hhmm(base.starts_at), location: base.location || "",
+        teams_per_pitch: base.teams_per_pitch, players_per_team: base.players_per_team, one_time_price: base.one_time_price, banner: base.banner || ""
+      };
+      const changes = {}; const expect = {};
+      for (const k of Object.keys(original)) {
+        if (String(f[k] ?? "") === String(original[k] ?? "")) continue;
+        changes[k] = f[k];
+        expect[k] = k === "match_date" ? base.match_date : String(original[k] ?? "");
+      }
+      if (!Object.keys(changes).length) { onClose(); return; }
+      const r = await run(() => patch(`/api/admin/matches/${editing.id}`, { ...changes, expect }), { ok: "המחזור עודכן" });
       if (r) {
         onClose();
         if (moved) offerPush(`${f.title || "המחזור"} נדחה`, `המחזור הועבר ל־${displayDate(f.match_date)} בשעה ${f.starts_at}. ההרשמה שלך נשארת בתוקף — אם לא תוכל להגיע, אפשר לבטל באפליקציה.`, "match", "הרשומים למחזור", { matchId: editing.id });

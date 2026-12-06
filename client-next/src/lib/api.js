@@ -15,7 +15,22 @@ export class ApiError extends Error {
   constructor(message, status, payload) { super(message); this.status = status; this.payload = payload; }
 }
 
-export async function api(path, { method = "GET", body, form } = {}) {
+// A write that is already on its way is not sent a second time: a double
+// tap, or two components firing the same action, share one request and one
+// result. (Different bodies are different requests and still go out.)
+const inFlight = new Map();
+
+export function api(path, opts = {}) {
+  const method = opts.method || "GET";
+  if (method === "GET" || opts.form) return send(path, opts);
+  const key = `${method} ${path} ${JSON.stringify(opts.body ?? null)}`;
+  if (inFlight.has(key)) return inFlight.get(key);
+  const pending = send(path, opts).finally(() => inFlight.delete(key));
+  inFlight.set(key, pending);
+  return pending;
+}
+
+async function send(path, { method = "GET", body, form } = {}) {
   const session = readSession();
   const headers = {};
   if (!form) headers["Content-Type"] = "application/json";

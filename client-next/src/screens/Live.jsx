@@ -61,17 +61,22 @@ function PitchLive({ pitchId, readOnly }) {
   const goalsOf = (g) => state.goals.filter((x) => x.game_id === g.id);
 
   async function act(fn, ok) {
-    try { await fn(); await load(); if (ok) toast(ok); } catch (e) { toast(e.message, "error"); }
+    try { await fn(); await load(); if (ok) toast(ok); return true; } catch (e) { toast(e.message, "error"); if (e.status === 409) await load(); return false; }
   }
   async function scored(teamObj, scorerId, assistId, ownGoal) {
     try {
-      await post(`/api/pitches/${pitchId}/games/${current.id}/goals`, ownGoal ? { ownGoal: true, teamId: teamObj.id } : { scorerId, assistId: assistId || undefined });
+      // expectLatest: if another phone has started a newer game, the server
+      // refuses instead of putting this goal into the previous one.
+      await post(`/api/pitches/${pitchId}/games/${current.id}/goals`, ownGoal ? { ownGoal: true, teamId: teamObj.id, expectLatest: true } : { scorerId, assistId: assistId || undefined, expectLatest: true });
       setGoalFor(null);
       const name = ownGoal ? "שער עצמי" : teamObj.players.find((p) => p.id === scorerId)?.full_name;
       celebrate("גוֹל!", teamObj.color_hex, `${name} · ${teamObj.color_name}`);
       burst(teamObj.color_hex);
       await load();
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) {
+      toast(e.message, "error");
+      if (e.status === 409) { setGoalFor(null); await load(); }
+    }
   }
 
   return (
@@ -136,7 +141,13 @@ function PitchLive({ pitchId, readOnly }) {
       )}
 
       <NewGameSheet open={picking} teams={teams} onClose={() => setPicking(false)}
-        onCreate={async (a, b) => { await act(() => post(`/api/pitches/${pitchId}/games`, { teamAId: a, teamBId: b }), "יאללה, שורקים!"); setPicking(false); }} />
+        onCreate={async (a, b) => {
+          // afterGameId: the game this phone is showing. If another phone
+          // kicked off meanwhile, the server says so (409) instead of making
+          // a second game; the same pairing just joins the game already started.
+          await act(() => post(`/api/pitches/${pitchId}/games`, { teamAId: a, teamBId: b, afterGameId: current?.id ?? null }), "יאללה, שורקים!");
+          setPicking(false);
+        }} />
       <GoalSheet team={goalFor} other={current && goalFor ? team(goalFor.id === current.team_a_id ? current.team_b_id : current.team_a_id) : null}
         onClose={() => setGoalFor(null)} onScore={scored} />
     </>

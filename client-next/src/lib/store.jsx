@@ -83,6 +83,8 @@ export function AppProvider({ children }) {
       return result ?? true;
     } catch (error) {
       toast(error.message, "error");
+      // 409 = someone else changed this first: show what is true now.
+      if (error.status === 409) { await load(); if (isStaff) await loadAdmin(); }
       return null;
     }
   }, [isStaff, load, loadAdmin, toast]);
