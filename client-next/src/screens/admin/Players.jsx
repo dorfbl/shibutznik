@@ -1,0 +1,168 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
+import { Crown, Search, Star, Trash2, MessageSquarePlus, Phone, UserPlus } from "lucide-react";
+import { api, del, patch, post } from "../../lib/api.js";
+import { useApp } from "../../lib/store.jsx";
+import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, Toggle } from "../../ui/kit.jsx";
+import { ROLE_LABEL, STATUS_LABEL, strength, weightsOf } from "../../lib/rules.js";
+import { ago, displayDate, whatsApp, localPhone } from "../../lib/format.js";
+
+const FILTERS = [["all", "כולם"], ["pending", "ממתינים"], ["members", "מנויים"], ["one", "חד־פעמיים"], ["off", "לא פעילים"]];
+const PAGE = 20;
+
+export function PlayersPanel() {
+  const { admin } = useApp();
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState(admin.pendingJoinRequests?.length ? "pending" : "all");
+  const [limit, setLimit] = useState(PAGE);
+  const [openId, setOpenId] = useState(null);
+  const w = weightsOf(admin.settings);
+  const list = useMemo(() => {
+    const needle = q.trim();
+    return (admin.players || []).filter((p) => {
+      if (needle && !p.full_name.includes(needle) && !String(p.phone).includes(needle.replace(/^0/, ""))) return false;
+      if (filter === "pending") return p.status === "pending";
+      if (filter === "members") return p.status === "active" && p.is_monthly_member;
+      if (filter === "one") return p.status === "active" && !p.is_monthly_member;
+      if (filter === "off") return ["inactive", "blocked"].includes(p.status);
+      return true;
+    });
+  }, [admin.players, q, filter]);
+  const player = (admin.players || []).find((p) => p.id === openId);
+  return (
+    <div className="stack lg">
+      <Field label={`חיפוש בין ${admin.players.length} שחקנים`} value={q} onChange={setQ} suffix={<Search size={18} className="muted" />} />
+      <div className="hscroll">
+        {FILTERS.map(([id, label]) => <button key={id} className={`chip ${filter === id ? "on" : ""}`} style={{ height: 38, padding: "0 16px" }} onClick={() => { setFilter(id); setLimit(PAGE); }}>{label}</button>)}
+      </div>
+      <Reveal className="slab tight">
+        <div className="list">
+          {list.slice(0, limit).map((p) => (
+            <button key={p.id} className="li tap" style={{ width: "100%", textAlign: "start" }} onClick={() => setOpenId(p.id)}>
+              <Avatar src={p.avatar_url} name={p.full_name} />
+              <span className="grow">
+                <b>{p.full_name} {p.is_monthly_member && <Crown size={13} style={{ color: "var(--volt)", verticalAlign: -1 }} />}</b>
+                <small>{p.status !== "active" ? STATUS_LABEL[p.status] : ROLE_LABEL[p.role]}{p.credits > 0 ? ` · ${p.credits} זיכויים` : ""}</small>
+              </span>
+              <span className="kpi" style={{ padding: "4px 10px", textAlign: "center" }}><b style={{ fontSize: 26 }}>{strength(p, w).toFixed(1)}</b></span>
+            </button>
+          ))}
+          {!list.length && <p className="muted center">אין תוצאות</p>}
+        </div>
+        {list.length > limit && <button className="btn ghost block" onClick={() => setLimit(limit + PAGE)}>עוד {Math.min(PAGE, list.length - limit)}</button>}
+      </Reveal>
+      <PlayerSheet player={player} onClose={() => setOpenId(null)} />
+    </div>
+  );
+}
+
+function PlayerSheet({ player, onClose }) {
+  const { admin, data, run, confirm } = useApp();
+  const [r, setR] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [answers, setAnswers] = useState([]);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!player) return;
+    setR({ attack: player.attack, defense: player.defense, fitness: player.fitness });
+    api(`/api/admin/players/${player.id}/notes`).then(setNotes).catch(() => setNotes([]));
+    api(`/api/admin/players/${player.id}/registration-answers`).then(setAnswers).catch(() => setAnswers([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player?.id]);
+  if (!player || !r) return <Sheet open={false} onClose={onClose} />;
+  const w = weightsOf(admin.settings);
+  const save = (body, ok) => run(() => patch(`/api/admin/players/${player.id}`, body), { reload: false, ok });
+  const dirty = r.attack !== player.attack || r.defense !== player.defense || r.fitness !== player.fitness;
+  const bundle = admin.activeMatch;
+  const reg = bundle?.registrations.find((x) => x.player_id === player.id);
+  return (
+    <Sheet open={Boolean(player)} onClose={onClose} full kicker={STATUS_LABEL[player.status]} title={player.full_name}>
+      <div className="stack lg">
+        <div className="row" style={{ gap: 16 }}>
+          <Avatar src={player.avatar_url} name={player.full_name} size="xl" team="var(--volt)" />
+          <div className="grow stack" style={{ gap: 6 }}>
+            <a className="chip" href={`tel:${player.phone}`} style={{ justifySelf: "start" }}><Phone size={13} /> <span dir="ltr">{localPhone(player.phone)}</span></a>
+            <a className="chip volt" href={whatsApp(player.phone, `היי ${player.full_name.split(" ")[0]}`)} target="_blank" rel="noreferrer" style={{ justifySelf: "start" }}>וואטסאפ</a>
+            <small className="muted">הצטרף {displayDate(player.joined_at)}{player.admin_note ? ` · ${player.admin_note}` : ""}</small>
+          </div>
+          <div className="kpi good" style={{ textAlign: "center" }}><b><Flip value={strength({ ...player, ...r }, w).toFixed(1)} plain /></b><small>דירוג</small></div>
+        </div>
+
+        {player.status === "pending" && (
+          <div className="row">
+            <Btn className="primary grow" onClick={() => save({ status: "active" }, "השחקן אושר 🎉")}>אישור הצטרפות</Btn>
+            <Btn className="ghost" onClick={() => save({ status: "blocked" }, "נדחה")}>דחייה</Btn>
+          </div>
+        )}
+
+        <div className="slab flat tight stack">
+          <div className="kicker">דירוג (1–20)</div>
+          {[["attack", "התקפה"], ["defense", "הגנה"], ["fitness", "כושר"]].map(([k, label]) => (
+            <div className="row between" key={k}>
+              <b>{label}</b>
+              <div className="grow" style={{ margin: "0 12px", height: 6, borderRadius: 3, background: "var(--slab-2)", overflow: "hidden" }}>
+                <motion.div animate={{ width: `${(r[k] / 20) * 100}%` }} style={{ height: "100%", background: "var(--volt)" }} />
+              </div>
+              <Stepper value={r[k]} min={1} max={20} onChange={(v) => setR({ ...r, [k]: v })} />
+            </div>
+          ))}
+          {dirty && <Btn className="primary block" onClick={() => save(r, "הדירוג נשמר")}>שמירת דירוג</Btn>}
+        </div>
+
+        <div className="slab flat tight">
+          <Toggle on={player.is_monthly_member} onChange={(v) => save({ is_monthly_member: v }, v ? "סומן כמנוי" : "הוסר ממנויים")} label="מנוי חודשי" sub="נרשם בלי לשלם על כל מחזור" />
+          <Toggle on={player.is_senior_pitch} onChange={(v) => save({ is_senior_pitch: v })} label="שחקן מגרש בכיר" sub="משובץ קודם למגרש הבכיר" />
+        </div>
+
+        <div className="stack">
+          <div className="kicker">תפקיד</div>
+          <Seg value={player.role} onChange={(v) => save({ role: v }, "התפקיד עודכן")} layoutId="role" options={[["player", "שחקן"], ["stats_admin", "עוזר"], ["admin", "מנהל"]]} />
+          <div className="kicker">סטטוס</div>
+          <Seg value={player.status} onChange={(v) => save({ status: v })} layoutId="pstatus" options={[["active", "פעיל"], ["pending", "ממתין"], ["inactive", "לא פעיל"], ["blocked", "חסום"]]} />
+        </div>
+
+        <div className="row between">
+          <div><b>זיכויים</b><div className="muted small">משחק חינם אחד לכל זיכוי</div></div>
+          <Stepper value={player.credits} min={0} max={50} onChange={(v) => save({ credits: v })} />
+        </div>
+
+        {bundle && player.status === "active" && (
+          <div className="slab flat tight row">
+            <span className="grow"><b>במחזור הנוכחי</b><div className="muted small">{reg ? { attending: "מאושר", payment_pending: "ממתין לתשלום", standby: "המתנה", cancelled: "ביטל", not_attending: "לא מגיע" }[reg.status] : "לא רשום"}</div></span>
+            {(!reg || ["cancelled", "not_attending"].includes(reg.status)) && (
+              <Btn className="sm" onClick={() => run(() => post(`/api/admin/matches/${bundle.match.id}/registrations`, { playerId: player.id, status: "attending" }), { reload: false, ok: "נרשם למחזור" })}><UserPlus size={15} /> רישום</Btn>
+            )}
+          </div>
+        )}
+
+        {answers.length > 0 && (
+          <div className="slab flat tight stack">
+            <div className="kicker">תשובות מההרשמה</div>
+            {answers.map((a) => <div key={a.question_id}><small className="muted">{a.label}</small><div style={{ fontWeight: 600 }}>{a.value_list?.join(", ") || a.value}</div></div>)}
+          </div>
+        )}
+
+        <div className="stack">
+          <div className="kicker">הערות</div>
+          <div className="row">
+            <div className="grow"><Field label="הערה חדשה" value={note} onChange={setNote} /></div>
+            <Btn className="primary icon" disabled={!note.trim()} aria-label="הוספת הערה" onClick={async () => {
+              const n = await run(() => post(`/api/admin/players/${player.id}/notes`, { body: note }), { reload: false, reloadAdmin: false });
+              if (n) { setNotes([n, ...notes]); setNote(""); }
+            }}><MessageSquarePlus size={18} /></Btn>
+          </div>
+          {notes.map((n) => <div key={n.id} className="li" style={{ minHeight: 0 }}><span className="grow"><b style={{ fontWeight: 500 }}>{n.body}</b><small>{n.author_name} · {ago(n.created_at)}</small></span></div>)}
+        </div>
+
+        {data.user.role === "admin" && player.id !== data.user.id && (
+          <Btn className="danger block" onClick={async () => {
+            if (await confirm({ title: `למחוק את ${player.full_name} לצמיתות?`, text: "ההרשמות, ההערות והשערים שלו יימחקו. אי אפשר לבטל.", danger: true, confirmLabel: "החליקו למחיקה" })) {
+              const ok = await run(() => del(`/api/admin/players/${player.id}`), { reload: false, ok: "השחקן נמחק" });
+              if (ok) onClose();
+            }
+          }}><Trash2 size={16} /> מחיקה לצמיתות</Btn>
+        )}
+      </div>
+    </Sheet>
+  );
+}

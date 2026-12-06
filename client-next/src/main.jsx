@@ -1,0 +1,130 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { AnimatePresence, motion } from "motion/react";
+import { Home, Shirt as ShirtIcon, Radio, Trophy, Gauge, Bell, Building2 } from "lucide-react";
+import "./styles.css";
+import { AppProvider, haptic, useApp } from "./lib/store.jsx";
+import { Stadium, Layers, Logo, Avatar } from "./ui/kit.jsx";
+import { AuthScreen, ClubPicker } from "./screens/Auth.jsx";
+import { HomeScreen } from "./screens/Home.jsx";
+import { SquadScreen } from "./screens/Squad.jsx";
+import { LiveScreen } from "./screens/Live.jsx";
+import { StatsScreen } from "./screens/Stats.jsx";
+import { ProfileSheet } from "./screens/Profile.jsx";
+import { InboxSheet, useTodos } from "./screens/Inbox.jsx";
+import { AdminScreen } from "./screens/admin/Admin.jsx";
+import { PlatformScreen } from "./screens/Platform.jsx";
+import { findAssignment, liveOpen } from "./lib/rules.js";
+
+const IDLE_MS = 60 * 60 * 1000;
+
+function Shell() {
+  const { session, data, loading, isStaff } = useApp();
+  const [tab, setTab] = useState(() => {
+    // Fresh launch or an hour idle: staff land on match control, players at home.
+    const last = Number(localStorage.getItem("sq:active")) || 0;
+    const fresh = !sessionStorage.getItem("sq:launched");
+    sessionStorage.setItem("sq:launched", "1");
+    if (fresh || Date.now() - last > IDLE_MS) return "__auto";
+    return localStorage.getItem("sq:tab") || "home";
+  });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const todos = useTodos({ goTab: (t) => { setInboxOpen(false); setTab(t); } });
+
+  useEffect(() => {
+    const mark = () => localStorage.setItem("sq:active", String(Date.now()));
+    mark();
+    ["pointerdown", "keydown"].forEach((e) => window.addEventListener(e, mark, { passive: true }));
+    return () => ["pointerdown", "keydown"].forEach((e) => window.removeEventListener(e, mark));
+  }, []);
+  useEffect(() => { if (tab !== "__auto") localStorage.setItem("sq:tab", tab); window.scrollTo({ top: 0 }); }, [tab]);
+  useEffect(() => {
+    if (tab === "__auto" && data) setTab(data.user?.role === "admin" ? "admin" : "home");
+    if (data && tab === "admin" && !isStaff) setTab("home");
+    if (data && tab === "platform" && !data.user?.is_platform_admin) setTab("home");
+  }, [tab, data, isStaff]);
+
+  if (!session?.token) return <AuthScreen />;
+  if (loading || !data) return <div className="splash"><div className="logo"><Logo size={84} /></div></div>;
+  if (data.organizations?.length > 1 && !session.orgChosen) return <ClubPicker />;
+
+  const user = data.user;
+  const mine = findAssignment(data.activeMatch, user.id);
+  const live = liveOpen(data.activeMatch?.match?.status) && Boolean(mine);
+  const unread = (data.notifications || []).filter((n) => new Date(n.created_at).getTime() > (Number(localStorage.getItem("sq:inbox-seen")) || 0)).length + todos.unseen;
+
+  const tabs = [
+    ["home", "בית", Home],
+    ["squad", "הרכב", ShirtIcon],
+    ["live", "לייב", Radio],
+    ["stats", "טבלה", Trophy],
+    ...(isStaff ? [["admin", "ניהול", Gauge]] : [])
+  ];
+  const current = tab === "__auto" ? "home" : tab;
+
+  return (
+    <div className={`app ${current === "admin" || current === "platform" ? "wide" : ""}`}>
+      <header className="topbar">
+        <button className="me-btn" onClick={() => setProfileOpen(true)} aria-label="הפרופיל שלי">
+          <Avatar src={user.avatar_url} name={user.full_name} />
+        </button>
+        <div className="club">
+          <div className="club-kicker">SQUADIO</div>
+          <div className="club-name">{data.organization?.name}</div>
+        </div>
+        {user.is_platform_admin && (
+          <button className="round-btn" onClick={() => setTab("platform")} aria-label="ניהול מועדונים"><Building2 size={20} /></button>
+        )}
+        <button className="round-btn" onClick={() => { setInboxOpen(true); haptic(8); }} aria-label="התראות">
+          <Bell size={20} />
+          {unread > 0 && <span className="dot">{unread > 9 ? "9+" : unread}</span>}
+        </button>
+      </header>
+
+      <AnimatePresence mode="wait">
+        <motion.main
+          key={current}
+          initial={{ opacity: 0, y: 18, filter: "blur(6px)" }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none", transform: "none" } }}
+          exit={{ opacity: 0, y: -10, filter: "blur(6px)" }}
+          transition={{ duration: 0.28, ease: [0.2, 0.8, 0.2, 1] }}
+        >
+          {current === "home" && <HomeScreen goTab={setTab} />}
+          {current === "squad" && <SquadScreen />}
+          {current === "live" && <LiveScreen />}
+          {current === "stats" && <StatsScreen />}
+          {current === "admin" && isStaff && <AdminScreen />}
+          {current === "platform" && <PlatformScreen />}
+        </motion.main>
+      </AnimatePresence>
+
+      <nav className="dock" aria-label="ניווט">
+        {tabs.map(([id, label, Icon]) => (
+          <button key={id} className={current === id ? "on" : ""} onClick={() => { haptic(6); setTab(id); }} aria-current={current === id}>
+            {current === id && <motion.span layoutId="dock-pill" className="pill" transition={{ type: "spring", stiffness: 520, damping: 38 }} />}
+            <Icon size={22} strokeWidth={current === id ? 2.6 : 2} />
+            <span>{label}</span>
+            {id === "live" && live && current !== "live" && <span className="badge" />}
+            {id === "admin" && isStaff && todos.adminCount > 0 && current !== "admin" && <span className="badge" />}
+          </button>
+        ))}
+      </nav>
+
+      <ProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
+      <InboxSheet open={inboxOpen} onClose={() => setInboxOpen(false)} todos={todos} />
+    </div>
+  );
+}
+
+function Root() {
+  return (
+    <AppProvider>
+      <Stadium />
+      <Shell />
+      <Layers />
+    </AppProvider>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<Root />);
