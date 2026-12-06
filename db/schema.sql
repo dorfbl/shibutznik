@@ -179,9 +179,10 @@ CREATE TABLE game_results (
   sort_order INTEGER NOT NULL,
   -- A drawn game decided on penalties: the shoot-out winner (see 018).
   penalty_winner_id UUID REFERENCES teams(id) ON DELETE SET NULL,
-  -- When the game was started (see 019): duplicate kick-off detection.
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  -- Idempotency key from the live screen (see 019).
+  client_key TEXT
 );
+CREATE UNIQUE INDEX game_results_pitch_client_key ON game_results (pitch_id, client_key) WHERE client_key IS NOT NULL;
 
 CREATE TABLE goal_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -194,8 +195,11 @@ CREATE TABLE goal_events (
   -- team_id is who the goal is CREDITED to (for an own goal, the side that
   -- benefits from it).
   own_goal BOOLEAN NOT NULL DEFAULT false,
+  -- Idempotency key from the live screen (see 019).
+  client_key TEXT,
   CONSTRAINT goal_events_scorer_unless_own_goal CHECK (own_goal OR scorer_id IS NOT NULL)
 );
+CREATE UNIQUE INDEX goal_events_game_client_key ON goal_events (game_id, client_key) WHERE client_key IS NOT NULL;
 
 CREATE TABLE match_standouts (
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

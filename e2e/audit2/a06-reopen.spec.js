@@ -1,6 +1,6 @@
 // A06 · Finish → publish → reopen → correct → republish; then the next round.
 import { test, expect } from "@playwright/test";
-import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, swipe, adminHome, sheet, toast, coverage } from "./h.js";
+import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, swipe, adminHome, sheet, toast, coverage, patchMatch } from "./h.js";
 
 const everyone = () => [...W().members, ...W().ones];
 const stats = async (id) => (await apiAs(W().admin.phone))("GET", `/api/players/${id}/stats`);
@@ -95,7 +95,7 @@ test("next round: create from the strip; players see the new one, old results st
   f.done({ copiesPreviousSettings: prefilled === "true" });
   const a = await apiAs(W().admin.phone);
   const r2 = (await adminState()).activeMatch.match;
-  await a("PATCH", `/api/admin/matches/${r2.id}`, { members_can_register: true, one_timers_can_register: true, roster_published: true });
+  await patchMatch(r2.id, { members_can_register: true, one_timers_can_register: true, roster_published: true });
   const ctx = await browser.newContext({ baseURL: "http://127.0.0.1:4217/next/", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "he-IL" });
   const pp = await ctx.newPage();
   const me = W().members[1];

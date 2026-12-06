@@ -69,6 +69,13 @@ export async function bundle(matchId) {
   const a = await adminApi();
   return matchId ? a("PATCH", `/api/admin/matches/${matchId}`, {}) : (await a("GET", "/api/admin")).activeMatch;
 }
+/** Change round fields the way the apps do: with "expect" = the values seen just before. */
+export async function patchMatch(matchId, fields, who = W().admin) {
+  const a = await apiAs(who.phone);
+  const m = (await a("PATCH", `/api/admin/matches/${matchId}`, {})).match;
+  const expect = Object.fromEntries(Object.keys(fields).map((k) => [k, k === "match_date" ? m.match_date : String(m[k] ?? "")]));
+  return a("PATCH", `/api/admin/matches/${matchId}`, { ...fields, expect });
+}
 export async function playerInfo(id) { return (await adminState()).players.find((p) => p.id === id); }
 export async function regOf(matchId, playerId) { return (await bundle(matchId)).registrations.find((r) => r.player_id === playerId); }
 
@@ -76,7 +83,7 @@ export async function regOf(matchId, playerId) { return (await bundle(matchId)).
 export async function apiFixture({ title, date, teams = 2, size = 3, price = 30, open = true } = {}) {
   const a = await adminApi();
   const m = (await a("POST", "/api/admin/matches", { title, matchDate: date, startsAt: "20:00", location: "מגרש התיכון", teamsPerPitch: teams, playersPerTeam: size, oneTimePrice: price })).match;
-  if (open) await a("PATCH", `/api/admin/matches/${m.id}`, { members_can_register: true, one_timers_can_register: true, roster_published: true });
+  if (open) await patchMatch(m.id, { members_can_register: true, one_timers_can_register: true, roster_published: true });
   return m;
 }
 export async function apiRegister(matchId, player, attending = true) { return (await apiAs(player.phone))("POST", `/api/matches/${matchId}/register`, { attending }); }

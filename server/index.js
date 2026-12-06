@@ -2018,6 +2018,10 @@ app.post("/api/admin/matches", asyncRoute(async (req, res) => {
   res.status(201).json(await getMatchBundle(rows[0].id, true, orgId));
 }));
 
+// Sent when a request lacks the guard fields every current client sends —
+// i.e. a page loaded before an update. Reloading fetches the current app.
+const OUTDATED_CLIENT_ERROR = "האפליקציה התעדכנה — רעננו את הדף ונסו שוב";
+
 // Fields an edit may guard with "expect" (see the PATCH below), read back in
 // the same text form the client edits them in.
 const MATCH_EXPECT_FIELDS = {
@@ -2045,6 +2049,11 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
   // never silently undo the first one's change. Fields not listed are not
   // checked, so two admins editing different fields both succeed.
   const expect = req.body.expect && typeof req.body.expect === "object" ? req.body.expect : null;
+  // Mandatory for every guarded field being changed: a client can't skip
+  // the check (and silently overwrite another admin) by leaving it out.
+  const unguarded = Object.keys(MATCH_EXPECT_FIELDS)
+    .filter((key) => req.body[key] !== undefined && req.body[key] !== null && !(expect && Object.prototype.hasOwnProperty.call(expect, key)));
+  if (unguarded.length) return res.status(428).json({ error: OUTDATED_CLIENT_ERROR, code: "client_outdated", fields: unguarded });
   const orgId = req.user.org_id;
   const outcome = await withClient(async (client) => {
     const { rows: before } = await client.query("SELECT * FROM matches WHERE id = $1 AND org_id = $2 FOR UPDATE", [matchId, orgId]);
@@ -3033,7 +3042,22 @@ async function autoBalance(matchId, orgId = null) {
   });
 }
 
-async function rebalanceRegistrationQueue(matchId) {
+// Serialised per match: two admin screens polling /api/admin (each load
+// rebalances) and a registration landing at the same moment must not
+// compute seats from each other's half-written state. The API runs as one
+// process, so an in-process queue per match is enough and holds no
+// database connection while waiting.
+const rebalanceQueues = new Map();
+function rebalanceRegistrationQueue(matchId) {
+  const previous = rebalanceQueues.get(matchId) || Promise.resolve();
+  const run = previous.catch(() => {}).then(() => rebalanceRegistrationQueueUnlocked(matchId));
+  const tail = run.catch(() => {});
+  rebalanceQueues.set(matchId, tail);
+  tail.then(() => { if (rebalanceQueues.get(matchId) === tail) rebalanceQueues.delete(matchId); });
+  return run;
+}
+
+async function rebalanceRegistrationQueueUnlocked(matchId) {
   const { rows: matchRows } = await query("SELECT status, org_id, approved_pitch_count, teams_per_pitch, players_per_team FROM matches WHERE id = $1", [matchId]);
   const match = matchRows[0];
   if (!match) return;
@@ -3486,33 +3510,37 @@ app.post("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
     [pitchId, [teamAId, teamBId]]
   );
   if (teamRows.length !== 2) return res.status(400).json({ error: "הקבוצות חייבות להיות מהמגרש הזה" });
-  // Several phones record the same pitch. The pitch row is locked so two
-  // kick-offs are serialised, then:
-  //  - a client that says which game it last saw (afterGameId, null = none)
-  //    is told 409 when another phone has already started a newer game;
-  //  - any client repeating the same pairing within a minute of a game that
-  //    has no goals yet (double tap, retry, older client) gets that game back
-  //    instead of a duplicate.
+  // Several phones record the same pitch. Every live client must say which
+  // game it is continuing from (afterGameId: the newest game it shows, or
+  // null for the first game) — the server refuses a request without it, so
+  // no client can bypass the check. Under the pitch lock:
+  //  - clientKey already used on this pitch → the game it created (a retry
+  //    or double send), never a second game;
+  //  - afterGameId isn't the pitch's newest game → 409: another phone
+  //    started a game meanwhile; the caller refreshes instead of duplicating.
+  // A legitimate new game between the same two teams is always allowed: it
+  // just has to be started from the current game.
+  if (!Object.prototype.hasOwnProperty.call(req.body, "afterGameId")) {
+    return res.status(428).json({ error: OUTDATED_CLIENT_ERROR, code: "client_outdated" });
+  }
+  const clientKey = typeof req.body.clientKey === "string" && req.body.clientKey ? req.body.clientKey.slice(0, 80) : null;
   const outcome = await withClient(async (client) => {
     await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    if (clientKey) {
+      const { rows: same } = await client.query("SELECT * FROM game_results WHERE pitch_id = $1 AND client_key = $2", [pitchId, clientKey]);
+      if (same[0]) return { status: 200, game: same[0], existing: true };
+    }
     const { rows: latestRows } = await client.query(
-      `SELECT g.*, (now() - g.created_at) < interval '60 seconds' AS recent,
-         (SELECT COUNT(*)::int FROM goal_events ge WHERE ge.game_id = g.id) AS goal_count
-       FROM game_results g WHERE g.pitch_id = $1 ORDER BY g.sort_order DESC LIMIT 1`,
+      "SELECT * FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1",
       [pitchId]
     );
     const latest = latestRows[0];
-    const plain = (game) => { if (!game) return null; const { recent, goal_count: _count, ...rest } = game; return rest; };
-    const samePair = latest && [latest.team_a_id, latest.team_b_id].sort().join() === [teamAId, teamBId].sort().join();
-    if (samePair && latest.recent && latest.goal_count === 0) return { status: 200, game: plain(latest), existing: true };
-    if (Object.prototype.hasOwnProperty.call(req.body, "afterGameId") && (latest?.id || null) !== (req.body.afterGameId || null)) {
-      return { status: 409, game: plain(latest) };
-    }
+    if ((latest?.id || null) !== (req.body.afterGameId || null)) return { status: 409, game: latest || null };
     const { rows } = await client.query(
-      `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, sort_order)
-       VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1)
+      `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, sort_order, client_key)
+       VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1, $5)
        RETURNING *`,
-      [user.org_id, pitchId, teamAId, teamBId]
+      [user.org_id, pitchId, teamAId, teamBId, clientKey]
     );
     await client.query(
       `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
@@ -3587,18 +3615,24 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
   const { rows: gameRows } = await query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2", [gameId, pitchId]);
   const game = gameRows[0];
   if (!game) return res.status(404).json({ error: "משחק לא נמצא" });
-  // Live clients send expectLatest: a goal is only for the game being
-  // played. If another phone started a newer game meanwhile, refuse (409)
-  // rather than silently changing the previous result. Checked again under
-  // the pitch lock below, so a kick-off racing this goal can't slip between.
-  const expectLatest = Boolean(req.body.expectLatest);
+  // Every client must state its intent: expectLatest (a goal in the game
+  // being played — refused with 409 if another phone has started a newer
+  // game meanwhile) or backfill (deliberately adding to an earlier game the
+  // player opened, as the classic app allows). A request with neither is
+  // refused, so no client can silently put a goal into an old game. The
+  // check runs again under the pitch lock below, so a kick-off racing this
+  // goal can't slip between.
+  const expectLatest = req.body.expectLatest === true;
+  if (!expectLatest && req.body.backfill !== true) {
+    return res.status(428).json({ error: OUTDATED_CLIENT_ERROR, code: "client_outdated" });
+  }
+  const goalKey = typeof req.body.clientKey === "string" && req.body.clientKey ? req.body.clientKey.slice(0, 80) : null;
   const staleGame = async (db) => {
     if (!expectLatest) return false;
     const { rows } = await db.query("SELECT id FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
     return rows[0]?.id !== gameId;
   };
   const staleError = { error: "התחיל משחק חדש במגרש מטלפון אחר — השער לא נשמר. המסך התעדכן, נסו שוב", code: "stale_game" };
-  if (await staleGame({ query })) return res.status(409).json(staleError);
   let creditedTeamId;
   if (ownGoal) {
     if (teamId !== game.team_a_id && teamId !== game.team_b_id) {
@@ -3616,18 +3650,27 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
   }
   const result = await withClient(async (client) => {
     await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    // The same goal sent twice (retry after a timeout, double send) is
+    // recorded once.
+    if (goalKey) {
+      const { rows: same } = await client.query("SELECT * FROM goal_events WHERE game_id = $1 AND client_key = $2", [gameId, goalKey]);
+      if (same[0]) {
+        const { rows: current } = await client.query("SELECT * FROM game_results WHERE id = $1", [gameId]);
+        return { goal: same[0], updatedGame: current[0], existing: true };
+      }
+    }
     if (await staleGame(client)) return null;
     const { rows: goalRows } = await client.query(
-      `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal, client_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [user.org_id, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), creditedTeamId, Boolean(ownGoal)]
+      [user.org_id, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), creditedTeamId, Boolean(ownGoal), goalKey]
     );
     const updated = await recomputeGameScore(client, gameId);
     return { goal: goalRows[0], updatedGame: updated };
   });
   if (!result) return res.status(409).json(staleError);
-  res.status(201).json({ goal: result.goal, game: result.updatedGame });
+  res.status(result.existing ? 200 : 201).json({ goal: result.goal, game: result.updatedGame, existing: Boolean(result.existing) });
 }));
 
 app.delete("/api/pitches/:pitchId/games/:gameId/goals/:goalId", asyncRoute(async (req, res) => {

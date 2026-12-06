@@ -3143,6 +3143,8 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
     }
     if (!response.ok) {
       showToast(setToast, payload.error || `הפעולה נכשלה (${response.status})`, "error");
+      // 409: another admin changed this first — show what is true now.
+      if (response.status === 409) { await reload(); await refreshAll(); }
       return payload;
     }
     if (options.after) await options.after(payload);
@@ -4483,7 +4485,7 @@ function FixtureStatusSheet({ match, mutate, offerNotification, onClose }) {
               onClick={() => {
                 onClose();
                 mutate(`/api/admin/matches/${match.id}`, {
-                  body: { status },
+                  body: { status, expect: { status: match.status } },
                   confirm: confirmTitle,
                   confirmText,
                   confirmTone: tone,
@@ -4529,7 +4531,7 @@ function RegistrationStatusCard({ match, mutate, offerNotification }) {
               className={`audience-toggle ${isOpen ? "on" : ""}`}
               aria-pressed={isOpen}
               onClick={() => mutate(`/api/admin/matches/${match.id}`, {
-                body: { [field]: !isOpen },
+                body: { [field]: !isOpen, expect: { [field]: String(Boolean(match[field])) } },
                 confirm: isOpen ? `לסגור את ההרשמה ל${label}?` : `לפתוח את ההרשמה ל${label}?`,
                 confirmText: isOpen ? closeText : openText,
                 confirmTone: isOpen ? "warning" : "default",
@@ -5274,7 +5276,31 @@ function AdminNotifications({ data, mutate, setToast }) {
   );
 }
 
+// What changed between the form and the values it started from, plus
+// "expect" = those starting values. The server refuses (409) if another
+// admin changed one of these fields meanwhile, instead of silently
+// overwriting it; untouched fields aren't sent at all.
+function matchEditChanges(base, form) {
+  const start = {
+    title: base.title, match_date: dateInput(base.match_date), starts_at: base.starts_at?.slice(0, 5), location: base.location,
+    teams_per_pitch: base.teams_per_pitch || 3, players_per_team: base.players_per_team || 5, one_time_price: base.one_time_price,
+    payment_link: base.payment_link || "", banner: base.banner || ""
+  };
+  const body = { expect: {} };
+  for (const key of Object.keys(start)) {
+    if (String(form[key] ?? "") === String(start[key] ?? "")) continue;
+    body[key] = form[key];
+    body.expect[key] = key === "match_date" ? base.match_date
+      : key === "teams_per_pitch" || key === "players_per_team" ? String(base[key])
+      : String(base[key] ?? "");
+  }
+  return body;
+}
+
 function MatchEditor({ match, mutate, offerNotification }) {
+  // The values this form's edits are based on. The editor stays open after
+  // saving, so a save moves the base forward to what was just stored.
+  const [base, setBase] = useState(match);
   const [form, setForm] = useState({
     title: match.title,
     match_date: dateInput(match.match_date),
@@ -5305,10 +5331,13 @@ function MatchEditor({ match, mutate, offerNotification }) {
         // Moved for rain (or anything else)? Registrations stay as they are,
         // so offer to tell everyone registered the new date/time right away.
         const moved = form.match_date !== dateInput(match.match_date) || form.starts_at !== match.starts_at?.slice(0, 5);
+        const body = matchEditChanges(base, form);
+        const { expect: _expect, ...saved } = body;
         mutate(`/api/admin/matches/${match.id}`, {
-          body: form,
+          body,
           success: "המשחק נשמר",
           after: () => {
+            setBase((previous) => ({ ...previous, ...saved }));
             if (!moved) return;
             offerNotification?.(
               {
@@ -6303,7 +6332,7 @@ function AdminRegistration({ bundle, players, mutate, user, weights, offerPaymen
               className={bundle.match.members_can_register ? "toggle-on" : ""}
               aria-pressed={Boolean(bundle.match.members_can_register)}
               onClick={() => mutate(`/api/admin/matches/${bundle.match.id}`, {
-                body: { members_can_register: !bundle.match.members_can_register },
+                body: { members_can_register: !bundle.match.members_can_register, expect: { members_can_register: String(Boolean(bundle.match.members_can_register)) } },
                 success: bundle.match.members_can_register ? "ההרשמה למנויים נסגרה" : "ההרשמה למנויים נפתחה"
               })}
             >
@@ -6313,7 +6342,7 @@ function AdminRegistration({ bundle, players, mutate, user, weights, offerPaymen
               className={bundle.match.one_timers_can_register ? "toggle-on" : ""}
               aria-pressed={Boolean(bundle.match.one_timers_can_register)}
               onClick={() => mutate(`/api/admin/matches/${bundle.match.id}`, {
-                body: { one_timers_can_register: !bundle.match.one_timers_can_register },
+                body: { one_timers_can_register: !bundle.match.one_timers_can_register, expect: { one_timers_can_register: String(Boolean(bundle.match.one_timers_can_register)) } },
                 success: bundle.match.one_timers_can_register ? "ההרשמה לחד־פעמיים נסגרה" : "ההרשמה לחד־פעמיים נפתחה"
               })}
             >
@@ -6332,7 +6361,7 @@ function AdminRegistration({ bundle, players, mutate, user, weights, offerPaymen
             className={bundle.match.roster_published ? "toggle-on" : ""}
             aria-pressed={Boolean(bundle.match.roster_published)}
             onClick={() => mutate(`/api/admin/matches/${bundle.match.id}`, {
-              body: { roster_published: !bundle.match.roster_published },
+              body: { roster_published: !bundle.match.roster_published, expect: { roster_published: String(Boolean(bundle.match.roster_published)) } },
               success: bundle.match.roster_published ? "רשימת הנרשמים הוסתרה משחקנים" : "רשימת הנרשמים פורסמה לשחקנים"
             })}
           >
@@ -7910,6 +7939,8 @@ function ResultsEntryView({ pitchId, pitchLabel, player, setToast, matchStatus }
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         showToast(setToast, payload.error || "הפעולה נכשלה", "error");
+        // 409: another phone changed the pitch first — show the current state.
+        if (response.status === 409) await load();
         return null;
       }
       await load();
@@ -7953,7 +7984,7 @@ function ResultsEntryView({ pitchId, pitchLabel, player, setToast, matchStatus }
       <FixtureOverNotice status={matchStatus} />
       {!readOnly && <MatchTimer />}
       {!readOnly && (addingGame ? (
-        <NewGameForm pitchId={pitchId} teams={teams} mutate={mutate} onDone={() => setAddingGame(false)} />
+        <NewGameForm pitchId={pitchId} teams={teams} latestGameId={games.length ? games[games.length - 1].id : null} mutate={mutate} onDone={() => setAddingGame(false)} />
       ) : (
         <button className="primary add-game-button" onClick={() => setAddingGame(true)}><Plus size={16} /> משחק חדש</button>
       ))}
@@ -7973,6 +8004,9 @@ function ResultsEntryView({ pitchId, pitchLabel, player, setToast, matchStatus }
           // adding a game drops you straight into logging its goals instead
           // of needing an extra tap to expand what you just created.
           defaultOpen={index === 0}
+          // Goals in the newest game are "live" (refused if another phone
+          // has started a newer one); in an older game, a deliberate backfill.
+          isLatest={index === 0}
           // Filling out the new-game form is its own focus — a previously
           // expanded row (goal list + entry form) just competes for space
           // and attention while that's open.
@@ -7983,7 +8017,11 @@ function ResultsEntryView({ pitchId, pitchLabel, player, setToast, matchStatus }
   );
 }
 
-function NewGameForm({ pitchId, teams, mutate, onDone }) {
+function NewGameForm({ pitchId, teams, latestGameId, mutate, onDone }) {
+  // afterGameId tells the server which game this screen continues from: if
+  // another phone has started a game meanwhile it refuses instead of making
+  // a duplicate. The key makes a double-sent kick-off return the same game.
+  const [clientKey] = useState(() => newClientKey());
   const [teamAId, setTeamAId] = useState(teams[0]?.id || "");
   const [teamBId, setTeamBId] = useState(teams[1]?.id || "");
   const [busy, setBusy] = useState(false);
@@ -7992,7 +8030,7 @@ function NewGameForm({ pitchId, teams, mutate, onDone }) {
   async function start() {
     if (!valid) return;
     setBusy(true);
-    const result = await mutate(`/api/pitches/${pitchId}/games`, { body: { teamAId, teamBId } });
+    const result = await mutate(`/api/pitches/${pitchId}/games`, { body: { teamAId, teamBId, afterGameId: latestGameId || null, clientKey } });
     setBusy(false);
     if (result) onDone?.();
   }
@@ -8046,13 +8084,17 @@ function PenaltyPicker({ teamA, teamB, value, onChange, disabled = false }) {
   );
 }
 
+function newClientKey() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 function PenaltyBadge({ game, teams }) {
   const winner = game.penalty_winner_id && teams.find((team) => team.id === game.penalty_winner_id);
   if (!winner) return null;
   return <span className="penalty-badge" title={`${winner.color_name} ניצחה בפנדלים`}>פנדלים: {winner.color_name}</span>;
 }
 
-function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collapse, readOnly = false }) {
+function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collapse, readOnly = false, isLatest = false }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
   useEffect(() => {
     if (collapse) setOpen(false);
@@ -8115,7 +8157,7 @@ function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collaps
 
           {!readOnly && (
             <>
-              <AddGoalForm pitchId={pitchId} game={game} teamA={teamA} teamB={teamB} mutate={mutate} />
+              <AddGoalForm pitchId={pitchId} game={game} teamA={teamA} teamB={teamB} mutate={mutate} isLatest={isLatest} />
 
               {game.team_a_goals === game.team_b_goals && (
                 <PenaltyPicker
@@ -8145,7 +8187,10 @@ function LiveGameRow({ pitchId, game, teams, goals, mutate, defaultOpen, collaps
   );
 }
 
-function AddGoalForm({ pitchId, game, teamA, teamB, mutate }) {
+function AddGoalForm({ pitchId, game, teamA, teamB, mutate, isLatest }) {
+  // One key per goal being entered (renewed after it's saved): a retry
+  // never records the same goal twice.
+  const [clientKey, setClientKey] = useState(() => newClientKey());
   const [scorerId, setScorerId] = useState("");
   const [ownGoal, setOwnGoal] = useState(false);
   // Own goal: only the team it counts for is recorded, never who scored it.
@@ -8161,14 +8206,19 @@ function AddGoalForm({ pitchId, game, teamA, teamB, mutate }) {
     if (!ready) return;
     setBusy(true);
     const result = await mutate(`/api/pitches/${pitchId}/games/${game.id}/goals`, {
-      body: ownGoal
-        ? { ownGoal: true, teamId: creditTeamId }
-        : { scorerId, ownGoal: false, assistId: assistId || null }
+      body: {
+        ...(ownGoal
+          ? { ownGoal: true, teamId: creditTeamId }
+          : { scorerId, ownGoal: false, assistId: assistId || null }),
+        ...(isLatest ? { expectLatest: true } : { backfill: true }),
+        clientKey
+      }
     });
     setBusy(false);
     if (result) {
       // Stays open, cleared — logging goals back-to-back during a match is
       // the whole point, so don't make the player reopen this every time.
+      setClientKey(newClientKey());
       setScorerId("");
       setOwnGoal(false);
       setCreditTeamId("");
@@ -8230,7 +8280,7 @@ function AdminResults({ bundle, players, mutate }) {
             {bundle.pitches.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select></Field>
           <button className="primary" onClick={() => mutate(`/api/admin/matches/${bundle.match.id}`, {
-            body: { status: "stats_published" },
+            body: { status: "stats_published", expect: { status: bundle.match.status } },
             confirm: "לפרסם סטטיסטיקות?",
             confirmText: "כל השחקנים יראו מיד את התוצאות והמצטיינים.",
             success: "הסטטיסטיקות פורסמו"

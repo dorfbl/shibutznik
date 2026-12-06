@@ -1,6 +1,6 @@
 // A04 · Postpone after registration + payment + team publication; re-confirmation; cancellation after publication.
 import { test, expect } from "@playwright/test";
-import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, ticket, sheet, swipe, adminHome, coverage } from "./h.js";
+import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, ticket, sheet, swipe, adminHome, coverage, patchMatch } from "./h.js";
 
 const snapshot = (b) => ({
   regs: b.registrations.map((r) => `${r.player_id}:${r.status}:${r.payment_confirmed}`).sort().join("|"),
@@ -11,7 +11,7 @@ test("publish lineups, then postpone the round (rain) — nothing else may chang
   const a = await apiAs(W().admin.phone);
   let b = await bundle();
   await a("POST", `/api/admin/matches/${b.match.id}/autobalance`);
-  await a("PATCH", `/api/admin/matches/${b.match.id}`, { status: "teams_published" });
+  await patchMatch(b.match.id, { status: "teams_published" });
   b = await bundle();
   const before = snapshot(b);
   await adminHome(page);

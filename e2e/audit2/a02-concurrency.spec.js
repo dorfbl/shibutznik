@@ -1,13 +1,13 @@
 // A02 · Concurrency: last-seat race, duplicate registration, two admins on one fixture, stale admin views.
 import { test, expect } from "@playwright/test";
-import { W, login, finding, shot, state, adminState, bundle, apiRegister, apiAs, ticket, swipe, sheet, toast, adminHome, coverage } from "./h.js";
+import { W, login, finding, shot, state, adminState, bundle, apiRegister, apiAs, ticket, swipe, sheet, toast, adminHome, coverage, patchMatch } from "./h.js";
 
 const seated = (b) => b.registrations.filter((r) => ["attending", "payment_pending"].includes(r.status));
 
 test("race for the last seat: two players swipe at the same moment", async ({ browser }) => {
   const m = (await adminState()).activeMatch.match;
   const a = await apiAs(W().admin.phone);
-  await a("PATCH", `/api/admin/matches/${m.id}`, { roster_published: true });
+  await patchMatch(m.id, { roster_published: true });
   const w = W();
   for (const p of [...w.members, ...w.ones.slice(0, 6)]) await apiRegister(m.id, p); // 14 of 15
   const [p1, p2] = [w.ones[6], w.ones[7]];
