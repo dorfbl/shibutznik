@@ -60,13 +60,13 @@ Status: Pending · In Progress · Fixed · Verified · Requires Approval · Defe
 | N-G01 | medium | After joining the subscription there's no way to pay | UX | RC10 | 4 | **Verified** (B4: r04 + a07) |
 | N-G03 | high | New month silently downgrades unpaid members (incl. admins) | Rule + UX | RC11 | 4 | **Verified** (B4, D3: r04 + a07) |
 | N-G02 | medium | Un-marking a paid subscription is one unconfirmed tap | UX | RC12 | 4 | **Verified** (B4: r04 + a07) |
-| N-H02 | high | Assistants have full admin power except push | Rule | RC13 | 5 | In Progress (B4: all money, credits, subscriptions and round deletion are full-admin only, server + UI; the rest of D1 in Batch 5) |
+| N-H02 | high | Assistants have full admin power except push | Rule | RC13 | 5 | **Verified** (B5: D1 matrix server + UI; r05 + a08) |
 | N-F01 | medium | Un-publishing a finished round is one unconfirmed tap | UX | RC12 | 6 | Pending |
 | A1-16 | medium | Deleting a goal has no confirmation or undo | UX | RC12 | 6 | Pending (Undo, per plan §6) |
 | A1-17 | low | "Delete game" uses native confirm() | UX | RC12 | 6 | Pending |
-| A1-21 | low | Deleting a scheduled notification has no confirmation | UX | RC12 | 5 | Pending |
-| A1-05 | medium | Stage's main action is below the fold on a phone | UX | RC16 | 5 | Pending |
-| N-A02 | low | Invite link buried in Club → Settings | UX | RC16 | 5 | Pending |
+| A1-21 | low | Deleting a scheduled notification has no confirmation | UX | RC12 | 5 | **Fixed** (B5: confirm with "השארה"/pause alternative; not covered by a test) |
+| A1-05 | medium | Stage's main action is below the fold on a phone | UX | RC16 | 5 | **Improved** (B5: 644–1065 px instead of 766–1784 px at 360×780; still below the first screen during registration — see limitations) |
+| N-A02 | low | Invite link buried in Club → Settings | UX | RC16 | 5 | **Verified** (B5: players panel + add-player search; r05 + a01) |
 | A1-04 | medium | Re-balancing spreads players thinly over every open pitch | Rule | — | 3f | **Verified** (D5 approved 2026-12-07: r03b) |
 | N-F02 | medium | Editing a score by hand leaves scorers out of sync | Rule | RC14 | 6 | Approved (D2) — Batch 6 |
 | N-F03 | medium | Last week's table disappears when the next round opens | UX | RC14 | 6 | Pending |
@@ -78,8 +78,8 @@ Status: Pending · In Progress · Fixed · Verified · Requires Approval · Defe
 | A1-18 | low | Match-clock −/+ buttons have no accessible name | Bug (a11y) | RC15 | 7 | Pending |
 | A1-19 | low | Team pickers in the results form are colour-only | Bug (a11y) | RC15 | 7 | Pending |
 | A1-20 | low | Month-grid day buttons are bare numbers | Bug (a11y) | RC15 | 7 | Pending |
-| A1-22 | low | Activity log shows raw internal action keys | UX | RC15 | 7 | Pending |
-| A1-23 | low | Logins drown out admin actions in the activity log | UX | RC15 | 7 | Pending |
+| A1-22 | low | Activity log shows raw internal action keys | UX | RC15 | 5 | **Verified** (B5: r05) |
+| A1-23 | low | Logins drown out admin actions in the activity log | UX | RC15 | 5 | **Verified** (B5: r05) |
 | A1-24 | low | Background animations ignore "reduce motion" | Bug (a11y) | RC15 | 7 | Pending |
 | A1-10 | low | Players download the whole admin app | Opt | — | 7 | Pending |
 | N-K01 | low | Tablet/desktop stays a phone column | Opt | RC15 | — | Deferred (plan §9: no desktop redesign) |
@@ -150,6 +150,11 @@ Done on 2026-12-06 against a throw-away copy of `badat_football` (`pg_dump -Fc`,
 | D9 | A confirmed player who loses their seat because capacity went down gets an in-app notice (push when available), saying they're on standby; payment and credit kept; ticket updated; no duplicates from refreshes, retries or repeated queue runs. | Implemented — Batch 3 follow-up |
 | D3a | The payment deadline checks **payment for the new month**: publishing sets a deadline (default: two days before the month's first game, 12:00, editable); until then nobody's membership changes; at the deadline members who haven't paid this month (or a later published one) become one-time players; a late payment restores membership at once (as before). | Implemented — Batch 4 |
 | D10 | Deleting a round (full admin only): summary first (affected players, cash payments, credits used); every credit used for the round is restored automatically, exactly once, in the same transaction as the deletion; cash is never refunded automatically — each payment becomes an open item for the admin; audit of the deletion, credits and open payments; affected players notified; explicit confirmation required; rounds with recorded results can't be deleted this way. | Implemented — Batch 4 |
+| D11 | Senior players don't displace earlier registrants; seats follow registration order, seniority only decides the pitch; conflicts are shown to the admin, not resolved automatically. | Implemented — Batch 4 follow-up |
+| D12 | Cancellation after a payment request stays for the admin as "ממתין לאישור תשלום" (the app knows only that payment isn't confirmed). | Implemented — Batch 4 follow-up |
+| D13 | Open months without a deadline: warn + direct action, affected members shown first, no automatic deadline, no retroactive downgrade, no immediate transition. | Implemented — Batch 4 follow-up |
+| D14 | Queue notices before lineups: accurate status and full history; no immediate push for temporary flips; consolidated; meaningful changes still told; after publication immediate. | Implemented — Batch 4 follow-up |
+| D15 | Classic app: financial flows that need the new app explain it and link to /next/; safeguards unchanged. | Implemented — Batch 4 follow-up |
 
 ## Batch 3 — matchday lifecycle
 
@@ -224,6 +229,64 @@ Done on 2026-12-06 against a throw-away copy of `badat_football` (`pg_dump -Fc`,
 
 **Tests:** r03b updated to the approved consolidation (the "promotion, demotion, promotion, demotion" sequence it asserted before is now intentionally consolidated) plus "after publication → immediate"; new `r04b-financial-followup.spec.js` (month without deadline, classic `/next/` link, wording, senior conflict). a03's N-C01 check also accepts "ממתין לאישור תשלום" (the approved wording). All remediation specs r01–r04b: 53/53.
 
+## Batch 5 — proactive admin experience and permissions (D1)
+
+**Round screen, new order** (`screens/admin/Admin.jsx`): fixture strip → **"דורש טיפול עכשיו"** (only what blocks the round now: short published teams, players with a seat but no team after publication, an expired reconfirmation deadline) → the **stage card** with **"הצעד הבא"** and only the blockers not already listed above, each with its action → **"דורש טיפול"** (routine decisions: payments to approve, cancellation reviews, join requests, money from deleted rounds, pending reconfirmations, players an admin parked on standby, a subscription month without deadline) → tools. Every item says what, how many, its state, and has the action that resolves it; resolved items disappear on the next refresh; nothing empty is shown. Small groups (≤ 3 reviews / join requests, ≤ 2 payments) are shown in place with their one-tap buttons (as before); bigger groups collapse into one line that opens the full list (payments sheet, review sheet, players tab). An empty extra pitch no longer shows as "three short teams". Assistants see money items as "ממתין למנהל הראשי", without buttons.
+
+**Stage guidance:** "הצעד הבא" per stage (draft: registration closed? how many more for a full pitch; teams: teams not full / ready to publish; published: short teams first, games recorded; finished: games and standouts missing). Guidance only — every action stays available in any order. **Registration chip** in the stage header from the teams stage on ("ההרשמה פתוחה / סגורה" → the two switches): closing registration no longer means going back a stage (which then needed a rebuild to go forward again). Completed stages are one compact line each.
+
+**Players and invitations (N-A02):** an invite card on top of the players panel (link, copy, share / WhatsApp), also offered in the queue's "add player" search when a name isn't found; filter chips show counts (pending in red); join requests are approved or rejected right in the list.
+
+**Activity log (A1-22, A1-23):** `GET /api/admin/activity` — Hebrew wording for every action (no raw keys), who did it and to whom/which round, amount or seat change; filters (הכל / כספים / מחזורים / שחקנים / מחיקות וביטולים), logins hidden unless asked, queue auto-changes only under "מחזורים", money and destructive actions marked, 50 per page with "עוד". Actions that were logged without the acting admin (round edits, registration edits, team assignments, swaps, games) now record who did it.
+
+**Payment reminder in one place:** the payments sheet has "תזכורת לכל מי שלא שילם" (full admin) listing exactly who gets it — only players who still owe on this round.
+
+**Permissions (D1, N-H02):** see the matrix below — implemented on the server and reflected in the UI (assistants: no price field, no pitch closing, no role/status/answers in the player sheet, club area shows the activity log only).
+
+**Smaller fixes:** deleting a scheduled notification asks first, offering to keep (pause) it instead (A1-21).
+
+### UX validation (before = commit fce62fe, after = this batch)
+
+Measured with `e2e/audit2/u05-admin-ux.spec.js` on a 360×780 phone through one realistic round (6 one-timers, a cancellation, payments open, a bench player, a late cancellation after publishing, a postponement with reconfirmation). Pixel = distance from the top of the round screen; the first screen ends at 780. Screenshots: `docs/ux/batch5/{before,after}/`.
+
+| Stage | Page height | Main stage action | Payments to approve | Cancellation to review | Short team | Bench / no team | Reconfirmation |
+|---|---|---|---|---|---|---|---|
+| Registration | 2428 → 2415 | 985 → 1036 | 1381 → 1536 | 1831 → 1448 | — | — | — |
+| Building teams | 2341 → 2034 | 864 → **644** | 1144 → 1155 | 1744 → 1068 | 303 (empty-pitch noise) → none | not on screen → 952 | — |
+| Lineups published | 3372 → 2593 | 1784 → **1065** | 2016 → 1557 | 2616 → 1469 | 374 → **291** | not on screen → **433** | 582 (full list) → 1325 (summary) |
+| Finished | 2305 → 2078 | 766 → **755** | 950 → 1042 | 1550 → 954 | — | — | — |
+
+Frequent workflows (taps from the round screen; scrolling noted):
+
+| Workflow | Before | After |
+|---|---|---|
+| Approve one payment | 1 tap, after scrolling 1.1–2 k px to the bottom cards | 1 tap in place (≤ 2 open) or 2 taps ("לאישור" → "שולם"), section right after the stage card |
+| Decide a cancellation (credit / no credit) | 1 tap at 1.5–2.6 k px | 1 tap at ~1–1.5 k px, money state "ממתין לאישור תשלום" when unknown |
+| Fill a short published team | 2 taps (card at top, but listed empty-pitch teams too) | 2 taps, only real short teams, first item on screen |
+| Place bench players | open tools → team builder (scroll + 1) | "לשיבוץ" on the bench item (1), or "שיבוץ במגרש N" / "מגרש חסר" in the builder |
+| Close registration after teams are built | back to "registration" stage (1) + 2 switches, then no way forward without rebuilding teams | registration chip (1) + 2 switches; stage and teams untouched |
+| Payment reminder | Club → התראות → template → send (4), reached every one-timer | Tools → תשלומים → "תזכורת…" → send (3), only who owes, names shown |
+| Share the invite link | ניהול → מועדון → הגדרות → copy (4, measured by a01) | ניהול → שחקנים → copy (3, measured by a01); also from "add player" |
+| Approve a join request | bottom card (1) or Players → open → approve (3) | routine item (1) or Players row (2, pending filter is the default) |
+| Reconfirmations after a postponement | full list on top (0 taps, ~600 px of rows) | summary with counts (1 tap to the list) |
+| Read what happened | raw keys, 30 rows incl. logins | Hebrew, who/what/whom, filters, paging |
+
+**Where the change adds work or moved things down:** reconfirmation follow-up is one more tap (the list moved into a sheet to keep the screen short); with more than two open payments, approving one is one more tap; routine decisions now sit after the stage card (≈ 1–1.5 k px) — urgent problems stay on the first screen and the main stage action moved up, which was the trade-off. During registration the main action (the "build teams" swipe) is still below the first screen (1036 px), because the registration switches and counts come first; A1-05 is therefore "improved", not fixed. Kept as they were (already efficient): standby promotion, swaps in the builder, team publishing, live recording, granting credits from the player sheet.
+
+### Swipe flake investigation ("close extra pitch")
+
+Seen once in 4 full baseline runs. Hypotheses tested directly (temporary experiment, not committed): (1) **timing** — the helper measured the knob 300 ms after the confirm opened while the sheet's spring might still be moving: the knob actually settles after ≈ 220 ms, and 10/10 swipes with the old fixed wait and 10/10 with a stability check succeeded **even with the CPU throttled 6×**; (2) a **background refresh during the drag**: 5/5 succeeded with a refresh forced mid-drag; (3) a toast over the knob: toasts are at the top, the knob at the bottom. Conclusion: **not reproduced (0/30)**; no evidence of an app interaction problem, and the exact cause is not known. The helpers now wait for the knob to stop moving (`settled`: same box on consecutive frames) instead of a fixed 300 / 250 ms — a condition, not a longer delay — which removes the one timing assumption. If it recurs, the trace of that run is needed.
+
+**Results (2026-12-07):** audit 2 **106/113** (incl. r01–r04b 53/53, r05 9/9, u05 2/2); business-state checks **477/484**; baseline **97/99** (2 = Live overflow at 320/375 px, A1-03, Batch 6). The 7 audit failures are all later batches: a06 ×2 (N-F01/F02/F03, Batch 6), a11 ×4 (contrast + tablet/desktop layout, Batch 7 / deferred N-K01), WebKit (blocked on this host). N-A02 and N-H02 now pass in the original audit (a01, a08).
+
+**Bug introduced and fixed in this batch:** recording the acting admin on team assignments and swaps used a wrong SQL parameter number (500 on swap / assign); caught by baseline 05, fixed before commit.
+
+**Test adaptations (layout or approved behaviour changed — nothing weakened):** a01 N-A02 follows the shortest route the app now offers (players panel) and waits for the admin screen before choosing; a08 accepts that assistants have no notifications tab at all (stronger than the old "admins only" message); baseline 08 filter chip shows a count ("ממתינים · 2"); baseline 09 notification delete confirms the new A1-21 dialog and raises its finding only if no confirmation appears; swipe helpers wait for the knob to stop moving instead of a fixed 250/300 ms. Labels kept for continuity: the log title "פעילות אחרונה", the toast "הקישור הועתק", the reconfirmation wording "אישורי הגעה למועד החדש".
+
+**New tests:** `r05-admin-experience.spec.js` (D1 matrix: allowed matchday actions and 19 refused endpoints/fields with nothing saved, join approval, last-admin guard, assistant screens; action centre priorities, in-place resolution, short teams without empty-pitch noise, payment and cancellation shortcuts; next step + registration chip; bench, reconfirmation and reminder shortcuts; invite link and Hebrew activity log; auto-refresh with an open sheet and an unsaved form; swipe knob timing). `u05-admin-ux.spec.js` (before/after measurement).
+
+**Known limitations:** registration-stage main action still below the first screen (outstanding decision 4); the classic app shows assistants generic 403 messages for the new full-admin fields; push cannot be verified end-to-end here (no push keys in tests) — delayed pushes are verified through `pushed_at`. No new migration in Batch 5 (022 belongs to the Batch 4 follow-up).
+
 ## Migrations 020 and 021 — verification on a copy of production
 
 Done on 2026-12-07 exactly like 019: `pg_dump -Fc` (read-only on production) restored into a temporary database created from `template0`, which was dropped afterwards together with the dump. Production was not touched.
@@ -270,13 +333,28 @@ Team sizes per pitch after "איזון אוטומטי" (pitch 1 is the senior pi
 
 ## Outstanding decisions (need your approval)
 
-1. **Two credits lost in October 2026.** Two players had paid "מחזור 3" (23.9.2026) with a credit; the round was deleted on 23.10.2026, before deletion restored credits. Restore them by hand (Players → the player → credits; the history records it)? Not changed.
+1. **Two credits lost in October 2026** (round "מחזור 3" deleted on 23.10.2026 before deletion restored credits) — restore them by hand? Not changed.
+2. **Senior-pitch flag by assistants.** The D1 matrix doesn't name `is_senior_pitch`; it stays editable by assistants (team building). Make it full-admin only?
+3. **Activity log for assistants.** Assistants can read the activity log (incl. money entries, read-only). Keep, or full admin only?
+4. **Registration stage main action.** During registration the "build teams" swipe is still below the first screen on a phone (registration switches and counts come first). Option: move the switches into the registration chip (as in later stages) to bring it up — a visible change to the registration stage, so not done without you.
 
 (Decided 2026-12-07: senior priority — keep registration order, show the conflict; payment-requested cancellations stay with the admin as "ממתין לאישור תשלום"; months without deadline — warn and let the admin set one; queue notices before lineups — consolidated with a delayed push.)
 
-## D1 — permission matrix (approved 2026-12-06, to implement in Batch 5)
+## Findings by status (52, after Batch 5)
 
-Today every `/api/admin/*` endpoint accepts `admin` and `stats_admin` alike, except notifications (full admin). Proposed (A = assistant allowed, F = full admin only):
+| Status | Count | Findings |
+|---|---|---|
+| Verified (fixed + regression test) | 34 | Batches 1–5 (see table) |
+| Fixed, not covered by a test | 1 | A1-21 |
+| Improved, not fully fixed | 1 | A1-05 |
+| Approved, to implement | 1 | N-F02 (D2, Batch 6) |
+| Pending — Batch 6 (live & results) | 6 | N-F01, N-F03, A1-16, A1-17, A1-03, A1-06 |
+| Pending — Batch 7 (polish, a11y) | 8 | A1-07, A1-08, A1-09, A1-18, A1-19, A1-20, A1-24, A1-10 |
+| Deferred | 1 | N-K01 (no desktop redesign) |
+
+## D1 — permission matrix (approved 2026-12-06; implemented in Batch 5)
+
+Before Batch 4 every `/api/admin/*` endpoint accepted `admin` and `stats_admin` alike, except notifications. The "Proposed" column is now **implemented** (money parts in Batch 4, the rest in Batch 5), on the server per endpoint and per field (403 "… שמור/ה למנהל הראשי", nothing partially saved) and in the UI (assistants don't see the controls). A = assistant allowed, F = full admin only:
 
 | Area | Endpoint(s) | Today | Proposed |
 |---|---|---|---|
@@ -303,4 +381,8 @@ Today every `/api/admin/*` endpoint accepts `admin` and `stats_admin` alike, exc
 | Registration questionnaire | `/registration-questions…` | A | F |
 | Notifications | `/notifications…` | F | F |
 
-Enforcement: one server helper checks the role per endpoint **and per field** (e.g. a `PATCH /registrations/:id` carrying `payment_confirmed` from an assistant → 403 "פעולה זו שמורה למנהל ראשי"); the UI hides the same controls for assistants. New Batch 3 endpoints follow the same split: fill-from-standby, postpone and reconfirmation release are matchday (A).
+Enforcement (implemented): `requireFinancialAdmin` / `requireFullAdminOnly` per endpoint, `refuseFieldsForAssistant` per field on endpoints assistants may use (round create/edit: price and payment link; registration PATCH: payment, review, credit), and the player PATCH refuses identity/role/status changes from assistants only when the value really changes (the classic app resends unchanged fields) — join decisions (pending → active/blocked) stay allowed. Refusals are 403 with who can do it ("… שמור/ה למנהל הראשי"), never a partial save. Also: the club's **last full admin can't be demoted or blocked** (lock-out guard, not a new permission). Matchday endpoints added in Batches 3–5 are A: fill-from-standby, postpone, reconfirmation release and deadline, place-bench, autobalance; delete-preview, financial items and credit history are F (money).
+
+Assistants creating a round get the club's current price (the latest round's; 39 if none) — the create form shows it read-only.
+
+Kept as before and **not decided by the matrix** (ambiguous, so unchanged): the senior-pitch flag (`is_senior_pitch`) stays editable by assistants (team-building); assistants may read the activity log. Tell me if either should be full-admin only.

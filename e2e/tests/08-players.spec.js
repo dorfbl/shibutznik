@@ -13,7 +13,8 @@ const sheetOf = (page, name) => page.locator(".sheet", { hasText: name }).last()
 
 test("players panel: pending filter is preselected when requests wait", async ({ page }) => {
   await panel(page);
-  await expect(page.locator(".chip.on")).toHaveText("ממתינים");
+  // Filter chips show their count since Batch 5 ("ממתינים · 2").
+  await expect(page.locator(".chip.on")).toHaveText(/^ממתינים/);
   await expect(page.locator("button.li")).toHaveCount(2);
   await shot(page, "08-pending");
 });

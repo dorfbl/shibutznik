@@ -7,7 +7,7 @@ import { Avatar, Btn, Field, Seg, Sheet, Shirt, isDark } from "../../ui/kit.jsx"
 import { TEAM_COLORS, strength, weightsOf } from "../../lib/rules.js";
 
 export function TeamsSheet({ open, onClose }) {
-  const { admin, run, confirm, toast } = useApp();
+  const { admin, run, confirm, toast, data } = useApp();
   const bundle = admin?.activeMatch;
   const [pitchId, setPitchId] = useState(null);
   const [picked, setPicked] = useState(null); // { id, teamId|null }
@@ -93,7 +93,7 @@ export function TeamsSheet({ open, onClose }) {
               <Btn className="ghost xs" onClick={() => run(() => patch(`/api/admin/pitches/${pitch.id}`, { is_senior: !pitch.is_senior }), silent)}>
                 <Star size={13} fill={pitch.is_senior ? "currentColor" : "none"} /> {pitch.is_senior ? "בכיר" : "רגיל"}
               </Btn>
-              <Btn className="danger xs" onClick={async () => { if (await confirm({ title: `לסגור את ${pitch.label}?`, text: "הקבוצות והתוצאות של המגרש יימחקו; השחקנים יחזרו לספסל.", danger: true, confirmLabel: "החליקו לסגירה" })) run(() => del(`/api/admin/pitches/${pitch.id}`), silent); }}><Trash2 size={13} /> סגירה</Btn>
+              {data.user.role === "admin" && <Btn className="danger xs" onClick={async () => { if (await confirm({ title: `לסגור את ${pitch.label}?`, text: "הקבוצות והתוצאות של המגרש יימחקו; השחקנים יחזרו לספסל.", danger: true, confirmLabel: "החליקו לסגירה" })) run(() => del(`/api/admin/pitches/${pitch.id}`), silent); }}><Trash2 size={13} /> סגירה</Btn>}
             </div>
             <div className="stack">
               {pitch.teams.map((team) => {

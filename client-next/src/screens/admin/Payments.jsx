@@ -1,6 +1,6 @@
 import React from "react";
-import { Check, Crown, Gift, Sparkles, Undo2, Wallet } from "lucide-react";
-import { patch } from "../../lib/api.js";
+import { Check, Crown, Gift, Send, Sparkles, Undo2, Wallet } from "lucide-react";
+import { patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Sheet } from "../../ui/kit.jsx";
 import { REG_LABEL } from "../../lib/rules.js";
@@ -67,6 +67,18 @@ export function PaymentsSheet({ open, onClose }) {
         </div>
         {!money && <div className="chip" style={{ height: "auto", whiteSpace: "normal", padding: "8px 12px" }}>אישור וביטול תשלומים שמורים למנהל הראשי</div>}
 
+        {money && owes.length > 0 && (
+          <Btn className="block" id="remind-unpaid" onClick={async () => {
+            const ok = await confirm({
+              kicker: "תזכורת תשלום", title: `לשלוח תזכורת ל־${owes.length} שלא שילמו?`, swipe: false, confirmLabel: "שליחה", cancelLabel: "לא עכשיו",
+              text: `${owes.map((r) => r.player_name).join(", ")}\nרק מי שעדיין חייב על המחזור הזה מקבל (מי ששילם או ביטל — לא).`
+            });
+            if (ok) run(() => post("/api/admin/notifications/send", {
+              audienceType: "unpaid_round", audienceParams: { matchId: m.id }, audienceLabel: "לא שילמו על המחזור",
+              title: "תזכורת תשלום", body: `תזכורת ידידותית: ${shekel(m.one_time_price)} על ${m.title}. הקישור לתשלום מחכה בעמוד הראשי 🙏`
+            }), { ok: `נשלחה תזכורת ל־${owes.length}`, reload: false });
+          }}><Send size={15} /> תזכורת לכל מי שלא שילם</Btn>
+        )}
         <Group title="לא שילמו" tone="gold" icon={<Wallet size={14} />} list={owes} empty="אין חובות על המחזור 👌">
           {owes.map((r) => (
             <Row key={r.id} r={r} tag={`${shekel(m.one_time_price)}${r.payment_link_sent_at ? " · בקשת תשלום פתוחה" : ""}`}>

@@ -53,12 +53,27 @@ export async function closeSheet(page) {
 }
 
 // Drag the ball across a SwipeCommit track like a finger would (RTL → leftwards).
+/** Resolves once the element has stopped moving (same box on consecutive
+ * animation frames) — sheets slide in with a spring, and a drag measured
+ * mid-animation misses the knob. A condition, not a fixed delay. */
+export async function settled(loc, frames = 4) {
+  await loc.evaluate((el, n) => new Promise((resolve) => {
+    let last = null; let same = 0; const t0 = performance.now();
+    const tick = () => {
+      const r = el.getBoundingClientRect(); const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}`;
+      same = key === last ? same + 1 : 0; last = key;
+      if (same >= n || performance.now() - t0 > 3000) resolve(); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), frames);
+}
+
 export async function swipe(page, scope, label) {
   const track = label ? scope.locator(".swipe", { has: page.getByRole("button", { name: label }) }) : scope.locator(".swipe").first();
   await expect(track).toBeVisible();
   await track.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await page.waitForTimeout(300);
   const knob = track.locator(".knob");
+  await settled(knob);
   const t = await track.boundingBox();
   const k = await knob.boundingBox();
   const y = k.y + k.height / 2;

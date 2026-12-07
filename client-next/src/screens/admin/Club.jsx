@@ -8,11 +8,18 @@ import { HE_DAYS_SHORT, ago, monthLabel, shekel, whatsApp } from "../../lib/form
 import { PaymentLinkButton } from "./Admin.jsx";
 
 export function ClubPanel() {
-  const [tab, setTab] = useState(() => localStorage.getItem("sq:club-tab") || "sub");
-  useEffect(() => { localStorage.setItem("sq:club-tab", tab); }, [tab]);
+  const { data } = useApp();
+  // Subscriptions, notifications and club settings are the full admin's (D1);
+  // an assistant sees the activity log only.
+  const full = data.user.role === "admin";
+  const [stored, setTab] = useState(() => localStorage.getItem("sq:club-tab") || "sub");
+  const tab = full ? stored : "log";
+  useEffect(() => { localStorage.setItem("sq:club-tab", stored); }, [stored]);
   return (
     <div className="stack lg">
-      <Seg value={tab} onChange={setTab} layoutId="club-tab" options={[["sub", "מנוי"], ["push", "התראות"], ["settings", "הגדרות"], ["log", "לוג"]]} />
+      {full
+        ? <Seg value={tab} onChange={setTab} layoutId="club-tab" options={[["sub", "מנוי"], ["push", "התראות"], ["settings", "הגדרות"], ["log", "לוג"]]} />
+        : <div className="muted small">מנויים, התראות והגדרות המועדון — אצל המנהל הראשי. כאן: יומן הפעולות.</div>}
       {tab === "sub" && <Subscription />}
       {tab === "push" && <Notifications />}
       {tab === "settings" && <Settings />}
@@ -368,7 +375,7 @@ const TEMPLATES = [
 const AUDIENCES = [["all", "כולם"], ["members", "מנויים"], ["one_timers", "חד־פעמיים"], ["match", "רשומים למחזור"], ["unpaid_round", "לא שילמו על המחזור"], ["unpaid_subscription", "לא שילמו מנוי"], ["custom", "בחירה"]];
 
 function Notifications() {
-  const { admin, data, run } = useApp();
+  const { admin, data, run, confirm } = useApp();
   const full = data.user.role === "admin";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -423,7 +430,7 @@ function Notifications() {
                 <div className="li" key={s.id}>
                   <span className="grow"><b>{s.title}</b><small>{new Date(s.next_send_at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}{s.repeat_every_hours ? ` · כל ${s.repeat_every_hours} ש׳` : ""} · {s.audience_label}</small></span>
                   <Btn className="ghost xs icon" aria-label={s.active ? "השהיה" : "הפעלה"} onClick={() => run(() => patch(`/api/admin/notifications/schedule/${s.id}`, { active: !s.active }), { reload: false })}>{s.active ? <Pause size={13} /> : <Play size={13} />}</Btn>
-                  <Btn className="ghost xs icon" aria-label="מחיקה" onClick={() => run(() => del(`/api/admin/notifications/schedule/${s.id}`), { reload: false })}><Trash2 size={13} /></Btn>
+                  <Btn className="ghost xs icon" aria-label="מחיקה" onClick={async () => { if (await confirm({ title: "למחוק את ההתראה המתוזמנת?", text: `"${s.title}" לא תישלח${s.repeat_every_hours ? " — גם לא בפעמים הבאות" : ""}. אפשר במקום להשהות אותה.`, danger: true, swipe: false, confirmLabel: "מחיקה", cancelLabel: "השארה" })) run(() => del(`/api/admin/notifications/schedule/${s.id}`), { reload: false, ok: "ההתראה המתוזמנת נמחקה" }); }}><Trash2 size={13} /></Btn>
                 </div>
               ))}
             </div>
@@ -594,26 +601,82 @@ function QuestionSheet({ open, onClose, types }) {
 }
 
 /* ═══ Activity log ═══ */
+// Every logged action in plain Hebrew (A1-22). Unknown keys never show raw.
 const ACTION = {
-  login: "התחבר", player_signup: "נרשם לאפליקציה", player_attending: "אישר הגעה", player_not_attending: "לא מגיע", player_left_team: "יצא מקבוצה",
-  admin_create_match: "פתח מחזור", admin_update_match: "עדכן מחזור", admin_delete_match: "מחק מחזור", admin_update_registration: "עדכן הרשמה",
-  admin_add_registration: "הוסיף לרשימה", admin_move_to_standby: "העביר להמתנה", admin_replace_registration: "החליף שחקן", admin_swap_players: "החליף בין שחקנים",
-  admin_assign_player: "שיבץ שחקן", admin_update_player: "עדכן שחקן", admin_delete_player: "מחק שחקן", credit_granted: "נתן זיכוי", credit_used: "ניצל זיכוי",
-  rain_credit_granted: "זיכוי גשם", rain_credit_revoked: "ביטל זיכוי גשם", stats_add_game: "הוסיף משחק", player_add_game: "פתח משחק לייב", set_penalty_winner: "קבע פנדלים",
-  admin_send_notification: "שלח התראה", admin_publish_subscription: "פרסם מנוי", admin_mark_signup_paid: "סימן מנוי כשולם", admin_send_payment_link: "שלח קישור תשלום"
+  login: "התחבר/ה", player_signup: "נרשם/ה לאפליקציה", player_update_profile: "עדכן/ה פרופיל",
+  admin_create_match: "פתח/ה מחזור", admin_update_match: "עדכן/ה מחזור", admin_postpone_match: "דחה/תה מחזור", admin_delete_match: "מחק/ה מחזור",
+  admin_reconfirm_deadline: "שינה/תה מועד לאישור הגעה", admin_release_unconfirmed: "שחרר/ה מי שלא אישר הגעה",
+  player_attending: "נרשם/ה למחזור", player_not_attending: "סימן/ה שלא מגיע", player_left_team: "יצא/ה מקבוצה",
+  admin_add_registration: "הוסיף/ה שחקן למחזור", admin_update_registration: "עדכן/ה הרשמה", admin_move_to_standby: "העביר/ה להמתנה",
+  admin_replace_registration: "החליף/ה שחקן מההמתנה", admin_reorder_registration: "שינה/תה סדר בתור", admin_fill_from_standby: "השלים/ה קבוצה מההמתנה",
+  queue_status_changed: "שינוי אוטומטי בתור", admin_autobalance: "בנה/תה קבוצות", admin_place_bench: "שיבץ/ה את הספסל",
+  admin_assign_player: "שיבץ/ה שחקן בקבוצה", admin_swap_players: "החליף/ה בין שחקנים",
+  stats_add_game: "תיעד/ה משחק", player_add_game: "תיעד/ה משחק (לייב)", admin_update_game: "תיקן/ה משחק", admin_add_goal: "הוסיף/ה שער", admin_remove_goal: "מחק/ה שער",
+  payment_confirmed: "אישר/ה תשלום", payment_reversed: "ביטל/ה אישור תשלום", admin_send_payment_link: "שלח/ה בקשת תשלום",
+  credit_used: "זיכוי נוצל", credit_granted: "ניתן זיכוי", credit_restored: "זיכוי הוחזר", credit_adjusted: "שינוי ידני בזיכויים",
+  rain_credit_granted: "זיכוי גשם", rain_credit_revoked: "זיכוי גשם בוטל", cancellation_auto_resolved: "ביטול נסגר אוטומטית (אין מה להחליט)",
+  financial_item_resolved: "טיפל/ה בתשלום ממחזור שנמחק",
+  admin_create_subscription: "יצר/ה חודש מנוי", admin_update_subscription: "עדכן/ה חודש מנוי", admin_publish_subscription: "פרסם/ה חודש מנוי",
+  admin_unpublish_subscription: "החזיר/ה מנוי לטיוטה", admin_delete_subscription: "מחק/ה טיוטת מנוי", admin_mark_signup_paid: "סימן/ה מנוי כשולם",
+  admin_mark_signup_unpaid: "ביטל/ה תשלום מנוי", admin_delete_subscription_signup: "הסיר/ה הרשמה למנוי", player_subscribe: "נרשם/ה למנוי",
+  player_cancel_subscription_signup: "ביטל/ה הרשמה למנוי", subscription_deadline_transition: "המועד לתשלום המנוי עבר — מי שלא שילם עבר לחד־פעמי",
+  admin_update_player: "עדכן/ה שחקן", admin_delete_player: "מחק/ה שחקן", admin_add_player_note: "הוסיף/ה הערה לשחקן",
+  admin_send_notification: "שלח/ה התראה", scheduled_send_notification: "התראה מתוזמנת נשלחה", admin_schedule_notification: "תזמן/ה התראה",
+  admin_cancel_scheduled_notification: "ביטל/ה התראה מתוזמנת", admin_add_registration_question: "הוסיף/ה שאלת הרשמה",
+  admin_update_registration_question: "עדכן/ה שאלת הרשמה", admin_delete_registration_question: "מחק/ה שאלת הרשמה", admin_update_settings: "עדכן/ה הגדרות"
 };
+const STATUS_HE = { attending: "מאושר", payment_pending: "ממתין לתשלום", standby: "המתנה", cancelled: "ביטל", not_attending: "לא מגיע" };
+const LOG_FILTERS = [["", "הכל"], ["money", "כספים"], ["round", "מחזורים"], ["players", "שחקנים"], ["destructive", "מחיקות וביטולים"]];
+
+// The activity log (A1-22, A1-23): readable, who did what to whom, money and
+// destructive actions highlighted; logins hidden unless asked for.
 function Log() {
-  const { admin } = useApp();
+  const { toast } = useApp();
+  const [group, setGroup] = useState("");
+  const [logins, setLogins] = useState(false);
+  const [rows, setRows] = useState(null);
+  const [more, setMore] = useState(true);
+  const load = async (before) => {
+    const qs = new URLSearchParams({ ...(group ? { group } : {}), ...(logins ? { logins: "1" } : {}), ...(before ? { before } : {}) });
+    try {
+      const page = await api(`/api/admin/activity?${qs}`);
+      setRows((cur) => (before ? [...(cur || []), ...page] : page));
+      setMore(page.length === 50);
+    } catch (e) { toast(e.message, "error"); setRows((cur) => cur || []); }
+  };
+  useEffect(() => { setRows(null); load(); }, [group, logins]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Reveal className="slab">
-      <div className="kicker">פעילות אחרונה</div>
-      <div className="list">
-        {(admin.audit || []).map((a) => (
-          <div className="li" key={a.id} style={{ minHeight: 52 }}>
-            <span className="grow"><b style={{ fontWeight: 600 }}>{a.actor_name || "מערכת"} · {ACTION[a.action] || a.action}</b><small>{ago(a.created_at)}</small></span>
-          </div>
-        ))}
+    <Reveal className="slab" id="activity-log">
+      <div className="kicker"><History size={13} /> פעילות אחרונה</div>
+      <div className="hscroll" style={{ margin: "8px 0" }}>
+        {LOG_FILTERS.map(([id, label]) => <button key={id || "all"} className={`chip ${group === id ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setGroup(id)}>{label}</button>)}
+        <button className={`chip ${logins ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setLogins(!logins)}>{logins ? "כולל התחברויות" : "בלי התחברויות"}</button>
       </div>
+      {rows === null ? <p className="muted center">טוען…</p> : (
+        <div className="list">
+          {rows.map((a) => (
+            <div className="li" key={a.id} style={{ minHeight: 52, borderInlineStart: a.destructive ? "3px solid var(--flare)" : a.money ? "3px solid var(--gold)" : undefined, paddingInlineStart: a.money || a.destructive ? 10 : undefined }}>
+              <span className="grow" style={{ minWidth: 0 }}>
+                <b style={{ fontWeight: 600 }}>{a.actor_name || "המערכת"} · {ACTION[a.action] || "פעולה במערכת"}</b>
+                <small>{[logSubject(a), ago(a.created_at)].filter(Boolean).join(" · ")}</small>
+              </span>
+              {a.money && <span className="chip gold" style={{ flex: "none" }}>כספים</span>}
+            </div>
+          ))}
+          {!rows.length && <p className="muted center">אין פעולות להצגה</p>}
+          {more && rows.length > 0 && <button className="btn ghost block" onClick={() => load(rows[rows.length - 1].created_at)}>עוד</button>}
+        </div>
+      )}
     </Reveal>
   );
+}
+function logSubject(a) {
+  const d = a.detail || {};
+  const parts = [];
+  if (a.player_name && a.player_name !== a.actor_name) parts.push(a.player_name);
+  if (a.match_title) parts.push(a.match_title);
+  if (d.amount) parts.push(shekel(d.amount));
+  if (d.delta) parts.push(`${d.delta > 0 ? "+" : ""}${d.delta}`);
+  if (d.from && d.to) parts.push(`${STATUS_HE[d.from] || d.from} → ${STATUS_HE[d.to] || d.to}`);
+  return parts.join(" · ");
 }

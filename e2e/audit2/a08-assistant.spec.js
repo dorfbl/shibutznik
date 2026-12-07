@@ -8,8 +8,16 @@ test("assistant lands, sees admin tools, and notifications are blocked", async (
   state("A08 assistant lands on", "ניהול or בית", landed, true);
   await page.locator("nav.dock button", { hasText: "ניהול" }).click();
   await page.locator(".seg button", { hasText: "מועדון" }).first().click();
-  await page.locator(".seg button", { hasText: "התראות" }).click();
-  await expect(page.getByText("שליחת התראות זמינה למנהלים בלבד")).toBeVisible();
+  // Since Batch 5 (D1) the assistant's club area has no notifications tab at
+  // all; before, the tab opened to "available to admins only". Either way the
+  // assistant can't reach the composer.
+  const tab = page.locator(".seg button", { hasText: "התראות" });
+  if (await tab.count()) {
+    await tab.click();
+    await expect(page.getByText("שליחת התראות זמינה למנהלים בלבד")).toBeVisible();
+  } else {
+    await expect(page.getByLabel("כותרת")).toHaveCount(0);
+  }
   await shot(page, "a08-assistant-push");
 });
 

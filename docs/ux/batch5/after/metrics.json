@@ -1,0 +1,80 @@
+{
+  "1-registration": {
+    "height": 2415,
+    "fold": 780,
+    "issues": {
+      "payment to approve": 1536,
+      "cancellation to review": 1448,
+      "short team": null,
+      "bench (no team)": 1114,
+      "reconfirmation pending": null,
+      "registration open/closed": null
+    },
+    "primary": 1036
+  },
+  "2-teams-draft": {
+    "height": 2034,
+    "fold": 780,
+    "issues": {
+      "payment to approve": 1155,
+      "cancellation to review": 1068,
+      "short team": null,
+      "bench (no team)": 952,
+      "reconfirmation pending": null,
+      "registration open/closed": 377
+    },
+    "primary": 644
+  },
+  "3-published": {
+    "height": 2593,
+    "fold": 780,
+    "issues": {
+      "payment to approve": 1557,
+      "cancellation to review": 1469,
+      "short team": 291,
+      "bench (no team)": 433,
+      "reconfirmation pending": 1325,
+      "registration open/closed": 681
+    },
+    "primary": 1065
+  },
+  "4-finished": {
+    "height": 2078,
+    "fold": 780,
+    "issues": {
+      "payment to approve": 1042,
+      "cancellation to review": 954,
+      "short team": null,
+      "bench (no team)": null,
+      "reconfirmation pending": null,
+      "registration open/closed": null
+    },
+    "primary": 755
+  },
+  "5-players": {
+    "height": 2005,
+    "fold": 780,
+    "issues": {
+      "payment to approve": null,
+      "cancellation to review": null,
+      "short team": null,
+      "bench (no team)": null,
+      "reconfirmation pending": null,
+      "registration open/closed": null
+    },
+    "primary": null
+  },
+  "6-log": {
+    "height": 4047,
+    "fold": 780,
+    "issues": {
+      "payment to approve": null,
+      "cancellation to review": 253,
+      "short team": null,
+      "bench (no team)": null,
+      "reconfirmation pending": null,
+      "registration open/closed": null
+    },
+    "primary": null
+  }
+}

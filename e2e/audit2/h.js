@@ -1,7 +1,8 @@
 // Audit-2 helpers: world, login, API, structured findings, workflow metrics, state checks.
 import fs from "node:fs";
 import { expect } from "@playwright/test";
-export { sheet, toast, tab, overflowAt, smallTargets, unlabeledButtons, watchConsole } from "../helpers.js";
+export { sheet, toast, tab, overflowAt, smallTargets, unlabeledButtons, watchConsole, settled } from "../helpers.js";
+import { settled } from "../helpers.js";
 
 export const W = () => JSON.parse(fs.readFileSync(new URL("../.auth/world2.json", import.meta.url), "utf8"));
 const OUT = (f) => new URL(`../audit2-report/${f}`, import.meta.url);
@@ -113,7 +114,7 @@ export function flow(page, name, persona) {
 export async function dragSwipe(page, track) {
   await expect(track).toBeVisible();
   await track.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await page.waitForTimeout(250);
+  await settled(track.locator(".knob"));
   const t = await track.boundingBox(); const k = await track.locator(".knob").boundingBox();
   const y = k.y + k.height / 2; const x0 = k.x + k.width / 2; const x1 = t.x + 20;
   await page.mouse.move(x0, y); await page.mouse.down();

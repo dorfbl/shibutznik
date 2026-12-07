@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { Crown, Search, Star, Trash2, MessageSquarePlus, Phone, UserPlus } from "lucide-react";
+import { Copy, Crown, Link2, Search, Share2, Star, Trash2, MessageSquarePlus, Phone, UserPlus } from "lucide-react";
 import { api, del, patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, Toggle } from "../../ui/kit.jsx";
@@ -29,15 +29,19 @@ export function PlayersPanel() {
     });
   }, [admin.players, q, filter]);
   const player = (admin.players || []).find((p) => p.id === openId);
+  const count = (id) => (admin.players || []).filter((p) => id === "all" ? true : id === "pending" ? p.status === "pending"
+    : id === "members" ? p.status === "active" && p.is_monthly_member : id === "one" ? p.status === "active" && !p.is_monthly_member
+      : ["inactive", "blocked"].includes(p.status)).length;
   return (
     <div className="stack lg">
+      <InviteCard />
       <Field label={`חיפוש בין ${admin.players.length} שחקנים`} value={q} onChange={setQ} suffix={<Search size={18} className="muted" />} />
       <div className="hscroll">
-        {FILTERS.map(([id, label]) => <button key={id} className={`chip ${filter === id ? "on" : ""}`} style={{ height: 38, padding: "0 16px" }} onClick={() => { setFilter(id); setLimit(PAGE); }}>{label}</button>)}
+        {FILTERS.map(([id, label]) => <button key={id} className={`chip ${filter === id ? "on" : ""} ${id === "pending" && count(id) ? "flare" : ""}`} style={{ height: 38, padding: "0 16px" }} onClick={() => { setFilter(id); setLimit(PAGE); }}>{label} · {count(id)}</button>)}
       </div>
       <Reveal className="slab tight">
         <div className="list">
-          {list.slice(0, limit).map((p) => (
+          {list.slice(0, limit).map((p) => p.status === "pending" ? <PendingRow key={p.id} p={p} onOpen={() => setOpenId(p.id)} /> : (
             <button key={p.id} className="li tap" style={{ width: "100%", textAlign: "start" }} onClick={() => setOpenId(p.id)}>
               <Avatar src={p.avatar_url} name={p.full_name} />
               <span className="grow">
@@ -56,6 +60,45 @@ export function PlayersPanel() {
   );
 }
 
+// The club's invite link, where players are managed (N-A02): copy, share,
+// WhatsApp. Staff only (assistants included — they approve join requests).
+export function InviteCard() {
+  const { admin, toast } = useApp();
+  const code = admin.organization?.join_code;
+  if (!code) return null;
+  const link = `${location.origin}/next/?code=${code}`;
+  const text = `הצטרפות ל${admin.organization.name}: ${link}`;
+  return (
+    <Reveal className="slab tight row" id="invite-card" style={{ flexWrap: "wrap", rowGap: 8 }}>
+      <span className="round-btn" style={{ background: "var(--volt-dim)", color: "var(--volt)", border: 0, width: 40, height: 40 }}><Link2 size={18} /></span>
+      <span className="grow" style={{ minWidth: 0 }}><b>הזמנת שחקנים</b><small className="muted" dir="ltr" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{link}</small></span>
+      <div className="row" style={{ gap: 6 }}>
+        <Btn className="sm" onClick={() => { navigator.clipboard?.writeText(link).catch(() => {}); toast("הקישור הועתק"); }}><Copy size={14} /> העתקה</Btn>
+        {navigator.share
+          ? <Btn className="sm" onClick={() => navigator.share({ title: `הצטרפות ל${admin.organization.name}`, url: link }).catch(() => {})}><Share2 size={14} /> שיתוף</Btn>
+          : <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Share2 size={14} /> וואטסאפ</a>}
+      </div>
+    </Reveal>
+  );
+}
+
+// A join request in the list: approve or reject right here.
+function PendingRow({ p, onOpen }) {
+  const { run } = useApp();
+  return (
+    <div>
+      <button className="li tap" style={{ width: "100%", textAlign: "start" }} onClick={onOpen}>
+        <Avatar src={p.avatar_url} name={p.full_name} />
+        <span className="grow" style={{ minWidth: 0 }}><b>{p.full_name}</b><small>ממתין לאישור · <span dir="ltr">{localPhone(p.phone)}</span>{p.admin_note ? ` · ${p.admin_note}` : ""}</small></span>
+      </button>
+      <div className="row" style={{ gap: 6, padding: "0 4px 10px" }}>
+        <Btn className="primary sm grow" aria-label={`אישור ${p.full_name}`} onClick={() => run(() => patch(`/api/admin/players/${p.id}`, { status: "active" }), { reload: false, ok: `${p.full_name} אושר/ה 🎉` })}>אישור</Btn>
+        <Btn className="ghost sm grow" aria-label={`דחיית ${p.full_name}`} onClick={() => run(() => patch(`/api/admin/players/${p.id}`, { status: "blocked" }), { reload: false, ok: "הבקשה נדחתה" })}>דחייה</Btn>
+      </div>
+    </div>
+  );
+}
+
 function PlayerSheet({ player, onClose }) {
   const { admin, data, run, confirm } = useApp();
   const [r, setR] = useState(null);
@@ -70,7 +113,8 @@ function PlayerSheet({ player, onClose }) {
     loadHistory();
     setR({ attack: player.attack, defense: player.defense, fitness: player.fitness });
     api(`/api/admin/players/${player.id}/notes`).then(setNotes).catch(() => setNotes([]));
-    api(`/api/admin/players/${player.id}/registration-answers`).then(setAnswers).catch(() => setAnswers([]));
+    if (data.user.role === "admin") api(`/api/admin/players/${player.id}/registration-answers`).then(setAnswers).catch(() => setAnswers([]));
+    else setAnswers([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player?.id]);
   if (!player || !r) return <Sheet open={false} onClose={onClose} />;
@@ -119,12 +163,14 @@ function PlayerSheet({ player, onClose }) {
           <Toggle on={player.is_senior_pitch} onChange={(v) => save({ is_senior_pitch: v })} label="שחקן מגרש בכיר" sub="משובץ קודם למגרש הבכיר" />
         </div>
 
-        <div className="stack">
-          <div className="kicker">תפקיד</div>
-          <Seg value={player.role} onChange={(v) => save({ role: v }, "התפקיד עודכן")} layoutId="role" options={[["player", "שחקן"], ["stats_admin", "עוזר"], ["admin", "מנהל"]]} />
-          <div className="kicker">סטטוס</div>
-          <Seg value={player.status} onChange={(v) => save({ status: v })} layoutId="pstatus" options={[["active", "פעיל"], ["pending", "ממתין"], ["inactive", "לא פעיל"], ["blocked", "חסום"]]} />
-        </div>
+        {money ? (
+          <div className="stack">
+            <div className="kicker">תפקיד</div>
+            <Seg value={player.role} onChange={(v) => save({ role: v }, "התפקיד עודכן")} layoutId="role" options={[["player", "שחקן"], ["stats_admin", "עוזר"], ["admin", "מנהל"]]} />
+            <div className="kicker">סטטוס</div>
+            <Seg value={player.status} onChange={(v) => save({ status: v })} layoutId="pstatus" options={[["active", "פעיל"], ["pending", "ממתין"], ["inactive", "לא פעיל"], ["blocked", "חסום"]]} />
+          </div>
+        ) : <div className="muted small">{ROLE_LABEL[player.role]} · {STATUS_LABEL[player.status]} — תפקיד וסטטוס משנה המנהל הראשי</div>}
 
         <div className="row between">
           <div><b>זיכויים</b><div className="muted small">משחק חינם אחד לכל זיכוי</div></div>

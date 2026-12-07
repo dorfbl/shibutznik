@@ -103,9 +103,13 @@ test("notifications: schedule a repeating message, pause it, delete it", async (
   await list.getByRole("button", { name: "השהיה" }).click();
   await page.waitForTimeout(600);
   await list.getByRole("button", { name: "מחיקה" }).click();
+  // Since Batch 5 (A1-21) the delete asks first; the finding is raised only if it doesn't.
+  const asked = page.locator(".sheet", { hasText: "למחוק את ההתראה המתוזמנת?" });
+  const confirmed = await asked.isVisible({ timeout: 2000 }).catch(() => false);
+  if (confirmed) await asked.getByRole("button", { name: "מחיקה" }).click();
   await page.waitForTimeout(800);
   await expect(page.locator(".slab", { hasText: "מתוזמנות" })).toHaveCount(0);
-  finding("Notifications", "low", "Deleting a scheduled notification has no confirmation", "One tap on the small trash icon removes it.");
+  if (!confirmed) finding("Notifications", "low", "Deleting a scheduled notification has no confirmation", "One tap on the small trash icon removes it.");
 });
 
 test("player inbox shows the sent notification", async ({ page }) => {

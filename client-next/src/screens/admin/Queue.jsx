@@ -6,6 +6,7 @@ import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Field, Seg, Sheet } from "../../ui/kit.jsx";
 import { REG_LABEL, capacityOf, waitReason } from "../../lib/rules.js";
 import { PaymentLinkButton } from "./Admin.jsx";
+import { InviteCard } from "./Players.jsx";
 
 const TONE = { attending: "volt", payment_pending: "gold", standby: "ice", cancelled: "flare", not_attending: "" };
 
@@ -116,6 +117,7 @@ function AddPlayer({ open, onClose, bundle }) {
         <Seg value={as} onChange={setAs} layoutId="add-as" options={[["attending", "למגרש"], ["standby", "להמתנה"]]} />
         <Field label="חיפוש שחקן" value={q} onChange={setQ} suffix={<Search size={18} className="muted" />} autoFocus />
         <div className="list">
+          {q.trim() && !options.length && <div className="stack" style={{ gap: 8 }}><span className="muted small">לא נמצא שחקן בשם הזה. שחקן חדש מצטרף דרך קישור ההזמנה, ואחרי אישור אפשר להוסיף אותו:</span><InviteCard /></div>}
           {options.map((p) => (
             <button key={p.id} className="li tap" style={{ width: "100%", textAlign: "start" }}
               onClick={async () => { const r = await run(() => post(`/api/admin/matches/${bundle.match.id}/registrations`, { playerId: p.id, status: as }), { ok: `${p.full_name} נוסף`, reload: false }); if (r) onClose(); }}>

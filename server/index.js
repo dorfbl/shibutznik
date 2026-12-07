@@ -1103,6 +1103,7 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
 // whether players can tap another player to see their stats. Upserts so the
 // caller never needs to know whether a row already exists.
 app.patch("/api/admin/settings/:key", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שינוי הגדרות המועדון")) return;
   const { key } = req.params;
   let { value } = req.body;
   const orgId = req.user.org_id;
@@ -1724,6 +1725,26 @@ app.delete("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async
 // stats_admin shares full access to) — worth the one extra role check.
 // Money, credits and subscriptions are full-admin only (D1); assistants
 // keep the matchday. Checked per endpoint and per field.
+// Full-admin-only operations outside money (D1): club settings, roles,
+// player identity, deleting pitches/rounds, the registration questionnaire.
+function requireFullAdminOnly(req, res, what = "פעולה זו") {
+  if (req.user.role !== "admin") {
+    res.status(403).json({ error: `${what} שמור/ה למנהל הראשי`, code: "full_admin_only" });
+    return false;
+  }
+  return true;
+}
+// Field-level check for endpoints assistants may use: refuses (403) when an
+// assistant sends any of the given fields — nothing else in the request is
+// applied either, so no partial save.
+function refuseFieldsForAssistant(req, res, fields, what) {
+  if (req.user.role === "admin") return false;
+  const sent = fields.filter((field) => req.body?.[field] !== undefined);
+  if (!sent.length) return false;
+  res.status(403).json({ error: `${what} שמור/ה למנהל הראשי`, code: "full_admin_only", fields: sent });
+  return true;
+}
+
 // Where the classic app sends people for flows that only /next/ has.
 const NEXT_APP_URL = "/next/";
 function requireFinancialAdmin(req, res) {
@@ -1952,6 +1973,7 @@ const REGISTRATION_QUESTION_TYPES = ["scale", "dropdown", "radio", "multiselect"
 // Custom questions an admin defines for the signup form's second step (see
 // registration_questionnaire_enabled in settings for the on/off switch).
 app.get("/api/admin/registration-questions", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שאלון ההרשמה")) return;
   const { rows } = await query(
     "SELECT * FROM registration_questions WHERE org_id = $1 ORDER BY sort_order, created_at",
     [req.user.org_id]
@@ -1960,6 +1982,7 @@ app.get("/api/admin/registration-questions", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/admin/registration-questions", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שאלון ההרשמה")) return;
   const { label, type, options, required, scaleMin, scaleMax, scaleMinLabel, scaleMaxLabel } = req.body;
   const orgId = req.user.org_id;
   if (!label || !String(label).trim()) return res.status(400).json({ error: "יש להזין טקסט לשאלה" });
@@ -1994,6 +2017,7 @@ app.post("/api/admin/registration-questions", asyncRoute(async (req, res) => {
 }));
 
 app.patch("/api/admin/registration-questions/:id", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שאלון ההרשמה")) return;
   const { id } = req.params;
   const orgId = req.user.org_id;
   const { label, type, options, required, active, scaleMin, scaleMax, scaleMinLabel, scaleMaxLabel } = req.body;
@@ -2036,6 +2060,7 @@ app.patch("/api/admin/registration-questions/:id", asyncRoute(async (req, res) =
 }));
 
 app.delete("/api/admin/registration-questions/:id", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שאלון ההרשמה")) return;
   const { id } = req.params;
   const orgId = req.user.org_id;
   const { rows: deleted } = await query(
@@ -2054,6 +2079,7 @@ app.delete("/api/admin/registration-questions/:id", asyncRoute(async (req, res) 
 // Swap this question's position with its neighbor — the list is short
 // (a handful of questions per org), so a full reorder payload is overkill.
 app.post("/api/admin/registration-questions/:id/move", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "שאלון ההרשמה")) return;
   const { id } = req.params;
   const { direction } = req.body;
   const orgId = req.user.org_id;
@@ -2080,6 +2106,7 @@ app.post("/api/admin/registration-questions/:id/move", asyncRoute(async (req, re
 // What a player answered on the signup questionnaire — shown on their
 // profile alongside the freeform admin notes.
 app.get("/api/admin/players/:playerId/registration-answers", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "צפייה בתשובות ההרשמה")) return;
   const { playerId } = req.params;
   const orgId = req.user.org_id;
   const { rows } = await query(
@@ -2259,6 +2286,25 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   if ((touchesCredits || (is_monthly_member !== undefined && is_monthly_member !== null)) && !requireFinancialAdmin(req, res)) return;
   const { rows: before } = await query("SELECT * FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
   if (!before[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
+  // D1: assistants may rate players, keep notes, set the senior flag and
+  // approve/reject join requests. Identity, role and any other status change
+  // are the full admin's — refused only when the value really changes (the
+  // classic app resends unchanged fields), never partially applied.
+  if (req.user.role !== "admin") {
+    const changes = (field, value) => value !== undefined && value !== null && String(value) !== String(before[0][field] ?? "");
+    const joinDecision = before[0].status === "pending" && ["active", "blocked"].includes(status);
+    const refused = [
+      changes("full_name", full_name) && "שם", changes("phone", phone) && "טלפון", changes("role", role) && "תפקיד",
+      changes("status", status) && !joinDecision && "סטטוס"
+    ].filter(Boolean);
+    if (refused.length) return res.status(403).json({ error: `שינוי ${refused.join(", ")} שמור למנהל הראשי`, code: "full_admin_only" });
+  }
+  // Never leave the club without a full admin (demoting or blocking the last one).
+  const losesAdmin = before[0].role === "admin" && ((role && role !== "admin") || (status && status !== "active"));
+  if (losesAdmin) {
+    const { rows: admins } = await query("SELECT COUNT(*)::int AS n FROM players WHERE org_id = $1 AND role = 'admin' AND status = 'active' AND id <> $2", [orgId, playerId]);
+    if (!admins[0].n) return res.status(400).json({ error: "זה המנהל הראשי האחרון במועדון — קודם הגדירו מנהל ראשי נוסף" });
+  }
   // Credits change in their own transaction under the player's row lock:
   // `creditsDelta` adds/removes relative to the balance at that moment, so a
   // credit spent by a registration meanwhile is never overwritten; an
@@ -2331,12 +2377,65 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
     [playerId, orgId, role, status, is_monthly_member, is_senior_pitch]
   );
   await query(
-    `INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, 'admin_update_player', 'player', $2, $3, $4)`,
-    [orgId, playerId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+     VALUES ($1, $5, 'admin_update_player', 'player', $2, $3, $4)`,
+    [orgId, playerId, JSON.stringify(before[0]), JSON.stringify(rows[0]), req.user.id]
   );
   if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) await rebalanceOpenRounds(orgId);
   res.json(rows[0]);
+}));
+
+// The activity log, readable: newest first, 50 at a time, who did it and
+// what it was about. Logins and the queue's automatic seat changes are
+// left out unless asked for, so they don't drown the admins' own actions.
+const ACTIVITY_GROUPS = {
+  money: ["payment_confirmed", "payment_reversed", "credit_used", "credit_granted", "credit_restored", "credit_adjusted",
+    "rain_credit_granted", "rain_credit_revoked", "admin_mark_signup_paid", "admin_mark_signup_unpaid", "admin_create_subscription",
+    "admin_update_subscription", "admin_publish_subscription", "admin_unpublish_subscription", "admin_delete_subscription",
+    "admin_delete_subscription_signup", "subscription_deadline_transition", "financial_item_resolved", "admin_send_payment_link",
+    "cancellation_auto_resolved", "player_subscribe", "player_cancel_subscription_signup"],
+  round: ["admin_create_match", "admin_update_match", "admin_postpone_match", "admin_reconfirm_deadline", "admin_release_unconfirmed",
+    "admin_autobalance", "admin_place_bench", "admin_assign_player", "admin_swap_players", "admin_fill_from_standby", "admin_move_to_standby",
+    "admin_replace_registration", "admin_reorder_registration", "admin_add_registration", "admin_update_registration", "player_left_team",
+    "player_attending", "player_not_attending", "stats_add_game", "player_add_game", "admin_update_game", "admin_add_goal", "admin_remove_goal",
+    "admin_delete_match", "queue_status_changed"],
+  players: ["player_signup", "admin_update_player", "admin_delete_player", "admin_add_player_note", "player_update_profile"],
+  destructive: ["admin_delete_match", "admin_delete_player", "admin_delete_subscription", "admin_delete_subscription_signup",
+    "admin_release_unconfirmed", "admin_remove_goal", "payment_reversed", "admin_mark_signup_unpaid"]
+};
+app.get("/api/admin/activity", asyncRoute(async (req, res) => {
+  const orgId = req.user.org_id;
+  const group = ACTIVITY_GROUPS[req.query.group] ? req.query.group : null;
+  const hidden = req.query.logins === "1" ? [] : ["login"];
+  if (group !== "round") hidden.push("queue_status_changed");
+  const before = req.query.before && !Number.isNaN(Date.parse(req.query.before)) ? new Date(req.query.before).toISOString() : null;
+  const { rows } = await query(
+    `SELECT a.id, a.action, a.entity_type, a.created_at, a.after_value, a.before_value IS NOT NULL AS has_before,
+            actor.full_name AS actor_name, actor.role AS actor_role,
+            subject.full_name AS player_name,
+            COALESCE(m.title, a.before_value->'match'->>'title', a.after_value->>'title') AS match_title
+     FROM audit_log a
+     LEFT JOIN players actor ON actor.id = a.actor_id
+     LEFT JOIN players subject ON subject.id = COALESCE(
+       CASE WHEN a.entity_type = 'player' THEN a.entity_id END,
+       CASE WHEN a.after_value->>'playerId' ~ '^[0-9a-f-]{36}$' THEN (a.after_value->>'playerId')::uuid END)
+     LEFT JOIN matches m ON m.id = COALESCE(
+       CASE WHEN a.entity_type = 'match' THEN a.entity_id END,
+       CASE WHEN a.after_value->>'matchId' ~ '^[0-9a-f-]{36}$' THEN (a.after_value->>'matchId')::uuid END)
+     WHERE a.org_id = $1 AND NOT (a.action = ANY($2::text[]))
+       AND ($3::text[] IS NULL OR a.action = ANY($3::text[]))
+       AND ($4::timestamptz IS NULL OR a.created_at < $4)
+     ORDER BY a.created_at DESC LIMIT 50`,
+    [orgId, hidden, group ? ACTIVITY_GROUPS[group] : null, before]
+  );
+  res.json(rows.map((row) => ({
+    ...row,
+    // Only what the list needs from the stored values.
+    after_value: undefined,
+    detail: { amount: row.after_value?.amount, delta: row.after_value?.delta, from: row.after_value?.from, to: row.after_value?.to, reason: row.after_value?.reason },
+    money: ACTIVITY_GROUPS.money.includes(row.action),
+    destructive: ACTIVITY_GROUPS.destructive.includes(row.action)
+  })));
 }));
 
 // Why a player has the credits they have: every grant, use, restoration and
@@ -2435,6 +2534,12 @@ app.post("/api/admin/players/:playerId/notes", asyncRoute(async (req, res) => {
 app.post("/api/admin/matches", asyncRoute(async (req, res) => {
   const { title, matchDate, startsAt, location, pitchCount, teamsPerPitch, playersPerTeam, oneTimePrice, paymentLink, banner, membersCanRegister, oneTimersCanRegister } = req.body;
   const orgId = req.user.org_id;
+  // Assistants create rounds with the club's current price and payment
+  // setup (D1): they can't send price or payment-link fields.
+  if (refuseFieldsForAssistant(req, res, ["oneTimePrice", "paymentLink"], "קביעת מחיר וקישור תשלום")) return;
+  // Default price = the club's most recent round (its current price), else 39.
+  const { rows: lastPrice } = await query("SELECT one_time_price FROM matches WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1", [orgId]);
+  const price = oneTimePrice !== undefined && oneTimePrice !== null && oneTimePrice !== "" ? Number(oneTimePrice) : Number(lastPrice[0]?.one_time_price ?? 39);
   // Registration can be opened right away from the creation form (N-A01);
   // it stays closed unless the admin chose that.
   const { rows } = await query(
@@ -2442,14 +2547,14 @@ app.post("/api/admin/matches", asyncRoute(async (req, res) => {
        members_can_register, one_timers_can_register)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'draft', $12, $13)
      RETURNING *`,
-    [orgId, title || "מחזור חדש", matchDate, startsAt || "21:30", location || "", Number(pitchCount || 0), teamsPerPitch || 3, playersPerTeam || 5, oneTimePrice || 39, paymentLink || null, banner || null,
+    [orgId, title || "מחזור חדש", matchDate, startsAt || "21:30", location || "", Number(pitchCount || 0), teamsPerPitch || 3, playersPerTeam || 5, price, paymentLink || null, banner || null,
      membersCanRegister === true, oneTimersCanRegister === true]
   );
   await setupPitches(rows[0].id, rows[0].approved_pitch_count, rows[0].teams_per_pitch, orgId);
   await query(
-    `INSERT INTO audit_log (org_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, 'admin_create_match', 'match', $2, $3)`,
-    [orgId, rows[0].id, JSON.stringify(rows[0])]
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+     VALUES ($1, $3, 'admin_create_match', 'match', $2, $4)`,
+    [orgId, rows[0].id, req.user.id, JSON.stringify(rows[0])]
   );
   res.status(201).json(await getMatchBundle(rows[0].id, true, orgId));
 }));
@@ -2479,6 +2584,7 @@ const MATCH_EXPECT_FIELDS = {
 app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
   const { matchId } = req.params;
   const { title, match_date, starts_at, location, status, members_can_register, one_timers_can_register, roster_published, approved_pitch_count, teams_per_pitch, players_per_team, one_time_price, payment_link, banner } = req.body;
+  if (refuseFieldsForAssistant(req, res, ["one_time_price", "payment_link"], "שינוי מחיר וקישור תשלום")) return;
   // Optional optimistic-concurrency guard: { field: value-the-editor-saw }.
   // If another admin changed any of those fields since, nothing is written
   // and the caller gets 409 with the current values, so a second editor can
@@ -2557,9 +2663,9 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
   // whoever loses a seat is told, see rebalanceInTransaction).
   if (approved_pitch_count || teams_per_pitch || players_per_team) await rebalanceRegistrationQueue(matchId);
   await query(
-    `INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, 'admin_update_match', 'match', $2, $3, $4)`,
-    [orgId, matchId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+     VALUES ($1, $5, 'admin_update_match', 'match', $2, $3, $4)`,
+    [orgId, matchId, JSON.stringify(before[0]), JSON.stringify(rows[0]), req.user.id]
   );
   res.json(await getMatchBundle(matchId, true, orgId));
 }));
@@ -3003,9 +3109,9 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
     }
     pushes.push(...await rebalanceRegistrationQueue(rows[0].match_id, { db: client }));
     await client.query(
-      `INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value)
-       VALUES ($1, 'admin_update_registration', 'registration', $2, $3, $4)`,
-      [orgId, registrationId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $5, 'admin_update_registration', 'registration', $2, $3, $4)`,
+      [orgId, registrationId, JSON.stringify(before[0]), JSON.stringify(rows[0]), req.user.id]
     );
     return { matchId: rows[0].match_id, pushes };
   });
@@ -3413,6 +3519,7 @@ app.patch("/api/admin/pitches/:pitchId", asyncRoute(async (req, res) => {
 // where it was means it only grows again once genuinely more players
 // register than it already accounted for.
 app.delete("/api/admin/pitches/:pitchId", asyncRoute(async (req, res) => {
+  if (!requireFullAdminOnly(req, res, "סגירת מגרש (מוחקת קבוצות ותוצאות)")) return;
   const { pitchId } = req.params;
   const orgId = req.user.org_id;
   const { rows } = await query("DELETE FROM pitches WHERE id = $1 AND org_id = $2 RETURNING match_id", [pitchId, orgId]);
@@ -3494,9 +3601,9 @@ app.post("/api/admin/teams/:teamId/players", asyncRoute(async (req, res) => {
       await client.query("INSERT INTO team_players (org_id, team_id, player_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [orgId, teamId, playerId]);
     }
     await client.query(
-      `INSERT INTO audit_log (org_id, action, entity_type, entity_id, after_value)
-       VALUES ($1, 'admin_assign_player', 'team', $2, $3)`,
-      [orgId, teamId, JSON.stringify({ playerId, action: action || "add" })]
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $4, 'admin_assign_player', 'team', $2, $3)`,
+      [orgId, teamId, JSON.stringify({ playerId, action: action || "add" }), req.user.id]
     );
   });
   res.json(await getMatchBundle(matchId, true, orgId));
@@ -3597,9 +3704,9 @@ app.post("/api/admin/matches/:matchId/swap-players", asyncRoute(async (req, res)
       await client.query("INSERT INTO team_players (org_id, team_id, player_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [orgId, aTeam, playerBId]);
     }
     await client.query(
-      `INSERT INTO audit_log (org_id, action, entity_type, entity_id, after_value)
-       VALUES ($1, 'admin_swap_players', 'match', $2, $3)`,
-      [orgId, matchId, JSON.stringify({ playerAId, playerBId, aTeam, bTeam })]
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $4, 'admin_swap_players', 'match', $2, $3)`,
+      [orgId, matchId, JSON.stringify({ playerAId, playerBId, aTeam, bTeam }), req.user.id]
     );
   });
 
@@ -3742,9 +3849,9 @@ app.post("/api/admin/pitches/:pitchId/games", asyncRoute(async (req, res) => {
   });
   const matchId = await matchIdForPitch(pitchId);
   await query(
-    `INSERT INTO audit_log (org_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, 'stats_add_game', 'game', $2, $3)`,
-    [orgId, game.id, JSON.stringify(game)]
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+     VALUES ($1, $4, 'stats_add_game', 'game', $2, $3)`,
+    [orgId, game.id, JSON.stringify(game), req.user.id]
   );
   res.json(await getMatchBundle(matchId, true, orgId));
 }));

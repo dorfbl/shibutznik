@@ -29,7 +29,7 @@ export function AdminScreen() {
         ["players", `שחקנים${players ? ` · ${players}` : ""}`],
         ["club", "מועדון"]
       ]} />
-      {area === "round" && <RoundControl />}
+      {area === "round" && <RoundControl goArea={setArea} />}
       {area === "players" && <PlayersPanel />}
       {area === "club" && <ClubPanel />}
     </div>
@@ -46,7 +46,7 @@ export function useOfferPush() {
   };
 }
 
-function RoundControl() {
+function RoundControl({ goArea }) {
   const { admin, loadAdmin } = useApp();
   const [sheet, setSheet] = useState(null);
   const bundle = admin.activeMatch;
@@ -54,17 +54,18 @@ function RoundControl() {
     <div className="screen cols">
       <div className="stack lg">
         <FixtureStrip onNew={() => setSheet("new")} />
-        {bundle && <ShortTeams bundle={bundle} />}
-        {bundle && <Reconfirmations bundle={bundle} />}
+        {/* Blocking problems first, then the round's stage and its main action,
+            then the routine decisions (payments, reviews, join requests). */}
+        <ActionCenter bundle={bundle} open={setSheet} goArea={goArea} part="urgent" />
         {bundle ? <Stages bundle={bundle} open={setSheet} /> : (
           <Reveal className="slab center stack" style={{ justifyItems: "center" }}>
             <div className="title md">אין עדיין מחזורים</div>
             <button className="btn primary" onClick={() => setSheet("new")}><CalendarPlus size={18} /> פתיחת מחזור ראשון</button>
           </Reveal>
         )}
+        <ActionCenter bundle={bundle} open={setSheet} goArea={goArea} part="routine" />
       </div>
       <div className="stack lg">
-        <Alerts />
         {bundle && <Tools bundle={bundle} open={setSheet} />}
       </div>
       <FixtureSheet open={sheet === "new" || sheet === "edit"} editing={sheet === "edit" ? bundle?.match : null} onClose={() => setSheet(null)}
@@ -74,6 +75,8 @@ function RoundControl() {
       <QueueSheet open={sheet === "queue"} onClose={() => setSheet(null)} />
       <TeamsSheet open={sheet === "teams"} onClose={() => setSheet(null)} />
       <PaymentsSheet open={sheet === "payments"} onClose={() => setSheet(null)} />
+      {bundle && <ReconfirmSheet open={sheet === "reconfirm"} bundle={bundle} onClose={() => setSheet(null)} />}
+      <ReviewSheet open={sheet === "reviews"} onClose={() => setSheet(null)} />
       <ResultsSheet open={sheet === "results"} onClose={() => setSheet(null)} />
     </div>
   );
@@ -184,8 +187,10 @@ function Stages({ bundle, open }) {
         {!["finished", "stats_published"].includes(m.status) && (
           <button className="btn ghost sm" onClick={() => open("postpone")}><CalendarClock size={16} /> דחייה</button>
         )}
+        {!["draft", "finished", "stats_published"].includes(m.status) && <RegistrationChip match={m} />}
         <button className="btn ghost sm icon" onClick={() => open("edit")} aria-label="עריכת מחזור"><Pencil size={16} /></button>
       </div>
+      <NextStep bundle={bundle} open={open} />
       {m.previous_match_date && (
         <div className="chip gold" style={{ marginBottom: 12, height: "auto", whiteSpace: "normal" }}>
           <CalendarClock size={14} /> נדחה · היה {monthDay(m.previous_match_date)} {hhmm(m.previous_starts_at)}{m.previous_location && m.previous_location !== m.location ? ` · ${m.previous_location}` : ""}
@@ -195,7 +200,7 @@ function Stages({ bundle, open }) {
         {STAGES.map((s, i) => (
           <div key={s.id} className={`stage ${i < idx ? "done" : i === idx ? "now" : ""}`}>
             <div className="rail"><span className="node">{i < idx ? <Check size={16} strokeWidth={3} /> : i + 1}</span></div>
-            <div className="body">
+            <div className="body" style={i < idx ? { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } : undefined}>
               <b>{s.label}</b>
               <AnimatePresence initial={false}>
                 {i === idx && (
@@ -205,13 +210,86 @@ function Stages({ bundle, open }) {
                 )}
               </AnimatePresence>
               {i !== idx && i < idx && (
-                <button className="btn ghost xs" style={{ marginTop: 4 }} onClick={() => setStatus(s.id, `חזרה לשלב: ${s.label}`)}>חזרה לשלב הזה</button>
+                <button className="btn ghost xs" onClick={() => setStatus(s.id, `חזרה לשלב: ${s.label}`)}>חזרה לשלב הזה</button>
               )}
             </div>
           </div>
         ))}
       </div>
     </Reveal>
+  );
+}
+
+// The stage's next step in one line, and what (if anything) stands in the
+// way — each blocker with the action that clears it. Guidance only: every
+// stage action stays available in any order.
+function stageGuide(bundle, admin) {
+  const m = bundle.match;
+  const regs = bundle.registrations;
+  const seated = regs.filter((r) => ["attending", "payment_pending"].includes(r.status));
+  const registered = regs.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status)).length;
+  const unpaid = seated.filter((r) => r.status === "payment_pending" && !r.payment_confirmed).length;
+  const cap = capacityOf(m);
+  const assigned = new Set(bundle.pitches.flatMap((p) => p.teams.flatMap((t) => t.players.map((x) => x.id))));
+  const bench = seated.filter((r) => !assigned.has(r.player_id)).length;
+  const usedTeams = bundle.pitches.filter((p) => p.teams.some((t) => t.players.length)).flatMap((p) => p.teams);
+  const notFull = usedTeams.filter((t) => t.players.length < m.players_per_team).length;
+  const regOpen = m.members_can_register || m.one_timers_can_register;
+  const b = [];
+  let next;
+  if (m.status === "draft") {
+    if (!regOpen) b.push({ tone: "flare", text: "ההרשמה סגורה — שחקנים לא יכולים להירשם", action: "registration", label: "פתיחה" });
+    if (!seated.length) b.push({ tone: "gold", text: `${registered}/${cap} נרשמים — עוד ${Math.max(0, cap - (registered % cap || 0))} למגרש מלא`, action: "queue", label: "לנרשמים" });
+    next = seated.length ? `יש מגרש מלא — אפשר לבנות קבוצות${unpaid ? ` (${unpaid} שעוד לא שילמו לא מעכבים)` : ""}` : "פותחים הרשמה ומחכים למגרש מלא";
+  } else if (m.status === "teams_draft") {
+    // Bench and money already sit in "דורש טיפול" above — not repeated here.
+    if (notFull) b.push({ tone: "gold", text: `${notFull} קבוצות לא מלאות`, action: "teams", label: "לבונה" });
+    next = bench || notFull ? "משלימים את הקבוצות ומפרסמים" : "הקבוצות מוכנות — אפשר לפרסם";
+  } else if (m.status === "teams_published") {
+    const short = shortTeamsOf(admin, bundle).length;
+    next = short ? "קודם משלימים את הקבוצות החסרות (למעלה), ואז משחקים" : bundle.games.length ? `${bundle.games.length} משחקים תועדו · כשמסיימים — מסמנים שהמשחק הסתיים` : "ההרכבים בחוץ — המשחקים מתועדים בלייב";
+  } else if (m.status === "finished") {
+    const standouts = (bundle.standouts || []).length;
+    if (!bundle.games.length) b.push({ tone: "gold", text: "לא תועדו משחקים", action: "results", label: "לתוצאות" });
+    if (!standouts) b.push({ tone: "", text: "עוד לא נבחרו מצטיינים", action: "results", label: "לבחירה" });
+    next = "בודקים תוצאות ומפרסמים";
+  } else {
+    next = "המחזור הושלם — אפשר לפתוח את הבא";
+  }
+  return { next, blockers: b };
+}
+
+function NextStep({ bundle, open }) {
+  const { admin } = useApp();
+  const { next, blockers } = stageGuide(bundle, admin);
+  const go = (action) => (action === "attention" ? (document.getElementById("action-center") || document.getElementById("action-center-routine"))?.scrollIntoView({ behavior: "smooth" })
+    : action === "registration" ? document.getElementById("reg-switches")?.scrollIntoView({ behavior: "smooth", block: "center" }) : open(action));
+  return (
+    <div className="stack" id="next-step" style={{ gap: 6, marginBottom: 14 }}>
+      <div className="small"><b style={{ color: "var(--volt)" }}>הצעד הבא:</b> {next}</div>
+      {blockers.map((x) => (
+        <div key={x.text} className="row" style={{ gap: 8, flexWrap: "wrap", rowGap: 4 }}>
+          <span className={`chip ${x.tone}`} style={{ height: "auto", whiteSpace: "normal", padding: "6px 10px" }}>{x.text}</span>
+          <button className="btn ghost xs" onClick={() => go(x.action)}>{x.label}</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Registration open/closed, reachable at every stage (closing registration
+// after the teams are built used to mean going back a stage).
+function RegistrationChip({ match }) {
+  const [open, setOpen] = useState(false);
+  const on = match.members_can_register || match.one_timers_can_register;
+  const label = match.members_can_register && match.one_timers_can_register ? "ההרשמה פתוחה" : match.members_can_register ? "ההרשמה פתוחה למנויים" : match.one_timers_can_register ? "ההרשמה פתוחה לחד־פעמיים" : "ההרשמה סגורה";
+  return (
+    <>
+      <button className={`chip ${on ? "volt" : ""}`} id="registration-chip" onClick={() => setOpen(true)} style={{ height: 32 }}>{on ? <Eye size={13} /> : <EyeOff size={13} />} {label}</button>
+      <Sheet open={open} onClose={() => setOpen(false)} kicker="הרשמה" title={label}>
+        <RegistrationSwitches match={match} />
+      </Sheet>
+    </>
   );
 }
 
@@ -226,7 +304,7 @@ function RegistrationSwitches({ match }) {
     }
   }
   return (
-    <div className="slab flat tight">
+    <div className="slab flat tight" id="reg-switches">
       <Toggle on={match.members_can_register} onChange={(v) => flip("members_can_register", v)} label="הרשמה למנויים" sub="מנויים נרשמים בלי תשלום" />
       <Toggle on={match.one_timers_can_register} onChange={(v) => flip("one_timers_can_register", v)} label="הרשמה לחד־פעמיים" sub={`${shekel(match.one_time_price)} למחזור`} />
       <Toggle on={match.roster_published} onChange={(v) => run(() => patch(`/api/admin/matches/${match.id}`, { roster_published: v, expect: { roster_published: String(Boolean(match.roster_published)) } }), { ok: v ? "הרשימה גלויה לשחקנים" : "הרשימה הוסתרה" })} label="רשימת נרשמים גלויה" sub="השחקנים רואים מי מגיע" />
@@ -264,66 +342,224 @@ function paymentsLine(bundle) {
   return unpaid ? `${unpaid} לא שילמו · ${paid} שילמו` : `${paid} שילמו · אין חובות`;
 }
 
-/* ─── Alerts: everything waiting on the admin, actionable in place ─── */
-function Alerts() {
-  const { admin, run, loadAdmin, data } = useApp();
-  // Money decisions are the full admin's (D1); assistants see them read-only.
+/* ─── "דורש טיפול": everything waiting on the admin, most urgent first ─── */
+// Only actionable items; each says what, how many, and has the action that
+// resolves it. Small groups are shown in place (one tap, as before); larger
+// ones collapse into one line that opens the full list. Resolved items
+// disappear on the next refresh. Money decisions are the full admin's —
+// assistants see them as "waiting for the full admin", without buttons.
+const INLINE_MAX = 3;
+function ActionCenter({ bundle, open, goArea, part }) {
+  const { admin, data } = useApp();
   const money = data.user.role === "admin";
-  const joins = admin.pendingJoinRequests || [];
-  const pays = admin.pendingPayments || [];
-  const cancels = admin.pendingCancellations || [];
-  const items = admin.financialItems || [];
-  if (!joins.length && !pays.length && !cancels.length && !items.length) {
+  const all = attentionGroups(admin, bundle, money);
+  const groups = all.filter((g) => (part === "urgent" ? g.priority === 1 : g.priority > 1));
+  if (part === "urgent" && !groups.length) return null;
+  if (!all.length && part === "routine") {
     return (
-      <Reveal className="slab row">
-        <span className="round-btn" style={{ background: "var(--volt-dim)", color: "var(--volt)", border: 0 }}><CheckCircle2 size={20} /></span>
-        <div><b>הכל מטופל</b><div className="muted small">אין בקשות שמחכות לך</div></div>
+      <Reveal className="slab tight row" id="action-center-clear">
+        <span className="round-btn" style={{ background: "var(--volt-dim)", color: "var(--volt)", border: 0, width: 36, height: 36 }}><CheckCircle2 size={18} /></span>
+        <div><b>הכל מטופל</b><div className="muted small">אין משהו שמחכה לך עכשיו</div></div>
       </Reveal>
     );
   }
+  if (!groups.length) return null;
   return (
-    <div className="stack">
-      {joins.map((j) => (
-        <AlertCard key={j.id} tone="ice" icon={<UserPlus size={18} />} kicker="בקשת הצטרפות" title={j.full_name} sub={<><span dir="ltr">{localPhone(j.phone)}</span>{j.admin_note ? ` · ${j.admin_note}` : ""}</>} avatar={j.avatar_url}>
-          <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/players/${j.id}`, { status: "active" }), { ok: `${j.full_name} אושר/ה 🎉` })}><Check size={16} /> אישור</Btn>
-          <Btn className="ghost sm" onClick={() => run(() => patch(`/api/admin/players/${j.id}`, { status: "blocked" }), { ok: "הבקשה נדחתה" })}>דחייה</Btn>
-        </AlertCard>
-      ))}
-      {pays.map((p) => (
-        <AlertCard key={p.id} tone="gold" icon={<Wallet size={18} />} kicker={`תשלום · ${shortDate(p.match_date)}`} title={p.player_name} sub={`${shekel(p.one_time_price)} · ${p.match_title}`} avatar={p.player_avatar_url}>
-          {money && <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${p.id}`, { payment_confirmed: true }), { ok: "התשלום אושר" })}><Check size={16} /> שולם</Btn>}
-          <PaymentLinkButton registrationId={p.id} name={p.player_name} />
-        </AlertCard>
-      ))}
-      {items.map((it) => (
-        <AlertCard key={it.id} tone="gold" icon={<Wallet size={18} />} kicker={`מחזור שנמחק · ${shortDate(it.match_date)}`} title={it.player_name}
-          sub={`שילם ${shekel(it.amount)} על ${it.match_title || "מחזור"} — המחזור נמחק. שום דבר לא הוחזר אוטומטית.`}>
-          {money ? (
-            <>
-              <Btn className="sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: true }), { ok: `ניתן זיכוי ל${it.player_name}` })}><Gift size={16} /> זיכוי</Btn>
-              <Btn className="ghost sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: false, note: "טופל מחוץ לאפליקציה" }), { ok: "סומן כמטופל" })}>טופל בחוץ</Btn>
-            </>
-          ) : <span className="muted small">ממתין להחלטת המנהל הראשי</span>}
-        </AlertCard>
-      ))}
-      {cancels.map((c) => (
-        <AlertCard key={c.id} tone="flare" icon={<CircleAlert size={18} />}
-          kicker={`${c.reconfirm_state === "declined" ? "לא מגיע במועד החדש" : "ביטול"} · ${shortDate(c.match_date)}`}
-          title={c.player_name} avatar={c.player_avatar_url}
-          sub={<>
-            <span className={`chip ${moneyTone(c)}`} style={{ marginInlineEnd: 6 }}>{moneyLabel(c)}</span>
-            {c.cancellation_reason}
-            {c.reconfirm_state === "declined" && <div>המועד השתנה — זה לא ביטול של השחקן. {c.payment_confirmed && !c.is_monthly_member ? "מומלץ זיכוי." : ""}</div>}
-          </>}>
-          {money ? (
-            <>
-              <Btn className="sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "אושר זיכוי", credited: true }), { ok: "ניתן זיכוי" })}><Gift size={16} /> זיכוי</Btn>
-              <Btn className="ghost sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "טופל ללא זיכוי" }), { ok: "סומן כמטופל" })}>בלי זיכוי</Btn>
-            </>
-          ) : <span className="muted small">ממתין להחלטת המנהל הראשי</span>}
-        </AlertCard>
-      ))}
+    <Reveal className="stack" id={part === "urgent" ? "action-center" : "action-center-routine"} style={{ gap: 10 }}>
+      <div className="kicker" style={{ color: part === "urgent" ? "var(--flare)" : "var(--gold)" }}><CircleAlert size={13} /> {part === "urgent" ? "דורש טיפול עכשיו" : "דורש טיפול"}</div>
+      {groups.map((g) => <AttentionGroup key={g.id} g={g} bundle={bundle} open={open} goArea={goArea} money={money} />)}
+    </Reveal>
+  );
+}
+
+// The list itself (pure): [{ id, priority, tone, title, count, sub, kind }]
+function attentionGroups(admin, bundle, money) {
+  const out = [];
+  const m = bundle?.match;
+  const status = m?.status;
+  const regs = bundle?.registrations || [];
+  // 1 = blocks the round now, 2 = needs a decision soon, 3 = routine.
+  if (bundle && status === "teams_published") {
+    const short = shortTeamsOf(admin, bundle);
+    if (short.length) out.push({ id: "short-teams", priority: 1, tone: "flare", kind: "short", title: "קבוצות חסרות שחקנים", count: short.length, teams: short });
+  }
+  if (bundle && !["finished", "stats_published"].includes(status)) {
+    const active = (r) => ["attending", "payment_pending", "standby"].includes(r.status);
+    const asked = regs.filter((r) => r.reconfirm_state);
+    const pending = asked.filter((r) => r.reconfirm_state === "pending" && active(r));
+    if (pending.length) {
+      const overdue = m.reconfirm_deadline && new Date(m.reconfirm_deadline) < new Date();
+      out.push({
+        id: "reconfirmations", priority: overdue ? 1 : 2, tone: overdue ? "flare" : "gold", kind: "reconfirm", count: pending.length,
+        title: overdue ? "אישורי הגעה למועד החדש — המועד עבר" : "אישורי הגעה למועד החדש — ממתינים",
+        confirmed: asked.filter((r) => r.reconfirm_state === "confirmed" && active(r)).length,
+        declined: asked.filter((r) => r.reconfirm_state === "declined").length
+      });
+    }
+    // Seated players without a team (D5 bench), once teams exist.
+    if (["teams_draft", "teams_published"].includes(status) && bundle.pitches.length) {
+      const assigned = new Set(bundle.pitches.flatMap((p) => p.teams.flatMap((t) => t.players.map((x) => x.id))));
+      const bench = regs.filter((r) => ["attending", "payment_pending"].includes(r.status) && !assigned.has(r.player_id));
+      if (bench.length) out.push({ id: "bench", priority: status === "teams_published" ? 1 : 2, tone: "gold", kind: "bench", count: bench.length, title: "רשומים עם מקום ובלי קבוצה", names: bench.map((r) => r.player_name) });
+    }
+    const held = regs.filter((r) => r.status === "standby" && r.held_on_standby);
+    if (held.length) out.push({ id: "held", priority: 3, tone: "ice", kind: "held", count: held.length, title: "הועברו להמתנה ע״י מנהל — ייכנסו רק אם תכניסו אותם", names: held.map((r) => r.player_name) });
+  }
+  const joins = admin.pendingJoinRequests || [];
+  if (joins.length) out.push({ id: "joins", priority: 2, tone: "ice", kind: "joins", count: joins.length, title: "בקשות הצטרפות", rows: joins });
+  const cancels = admin.pendingCancellations || [];
+  if (cancels.length) out.push({ id: "cancellations", priority: 2, tone: "flare", kind: "cancels", count: cancels.length, title: "ביטולים שמחכים להחלטה", rows: cancels });
+  const items = admin.financialItems || [];
+  if (items.length) out.push({ id: "money-items", priority: 2, tone: "gold", kind: "items", count: items.length, title: "תשלומים ממחזור שנמחק", rows: items });
+  const pays = admin.pendingPayments || [];
+  if (pays.length) out.push({ id: "payments", priority: 3, tone: "gold", kind: "pays", count: pays.length, title: "ממתינים לאישור תשלום", rows: pays });
+  if (money) {
+    const noDeadline = (admin.subscriptions || []).filter((x) => x.status === "open" && !x.payment_deadline);
+    if (noDeadline.length) out.push({ id: "sub-deadline", priority: 3, tone: "gold", kind: "sub", count: noDeadline.length, title: "חודש מנוי פתוח בלי מועד לתשלום" });
+  }
+  return out.sort((a, b) => a.priority - b.priority);
+}
+
+// Teams on a published lineup that are short — but not the teams of a pitch
+// nobody plays on (an empty extra pitch isn't "three short teams").
+function shortTeamsOf(admin, bundle) {
+  const usedPitches = new Set(bundle.pitches.filter((p) => p.teams.some((t) => t.players.length)).map((p) => p.id));
+  return (admin.understaffedTeams || []).filter((t) => usedPitches.has(t.pitch_id));
+}
+
+function AttentionGroup({ g, bundle, open, goArea, money }) {
+  const { run } = useApp();
+  const [team, setTeam] = useState(null);
+  const head = (action) => (
+    <div className="row" style={{ alignItems: "center", flexWrap: "wrap", rowGap: 6 }}>
+      <span className={`chip ${g.tone}`} style={{ minWidth: 34, justifyContent: "center" }}>{g.count}</span>
+      <b className="grow" style={{ minWidth: 0 }}>{g.title}</b>
+      {action}
     </div>
+  );
+  const box = (children, extra = {}) => (
+    <motion.div layout className="slab tight" id={g.id} data-priority={g.priority}
+      style={{ borderColor: `color-mix(in srgb, var(--${g.tone}) ${g.priority === 1 ? 55 : 30}%, transparent)`, ...extra }}>{children}</motion.div>
+  );
+  // A list of person cards: a header and the cards, not a card around cards.
+  const list = (children) => (
+    <motion.div layout className="stack" id={g.id} data-priority={g.priority} style={{ gap: 8 }}>{children}</motion.div>
+  );
+  if (g.kind === "short") {
+    const standbyCount = bundle.registrations.filter((r) => r.status === "standby").length;
+    return box(<>
+      {head(null)}
+      <div className="list" style={{ marginTop: 6 }}>
+        {g.teams.map((t) => (
+          <div key={t.team_id} className="li" style={{ minHeight: 52 }}>
+            <span className="swatch" style={{ background: t.color_hex, width: 18, height: 18, borderRadius: 6, flex: "none" }} />
+            <span className="grow"><b>{t.color_name} · {t.pitch_label}</b><small>חסר{t.needed > 1 ? "ים" : ""} {t.needed} · {t.player_count}/{t.players_per_team}</small></span>
+            <button className="btn primary sm" onClick={() => setTeam(t)} disabled={!standbyCount}>{standbyCount ? "השלמה מהמתנה" : "אין בהמתנה"}</button>
+          </div>
+        ))}
+      </div>
+      {!standbyCount && <button className="btn ghost xs" style={{ marginTop: 6 }} onClick={() => open("queue")}>הוספת שחקן לקבוצה דרך הנרשמים</button>}
+      <FillSheet team={team} bundle={bundle} onClose={() => setTeam(null)} />
+    </>);
+  }
+  if (g.kind === "reconfirm") {
+    return box(<>
+      {head(<Btn className="sm" onClick={() => open("reconfirm")}>לטיפול</Btn>)}
+      <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
+        <span className="chip volt"><UserCheck size={14} /> אישרו {g.confirmed}</span>
+        <span className="chip gold"><Hourglass size={14} /> ממתינים {g.count}</span>
+        <span className="chip flare"><UserX size={14} /> לא מגיעים {g.declined}</span>
+      </div>
+    </>);
+  }
+  if (g.kind === "bench") {
+    return box(<>
+      {head(<Btn className="sm" onClick={() => open("teams")}>לשיבוץ</Btn>)}
+      <div className="muted small" style={{ marginTop: 4 }}>{g.names.join(", ")} · לא מספיק למגרש מלא נוסף — שבצו או פתחו מגרש חסר</div>
+    </>);
+  }
+  if (g.kind === "held") {
+    return box(<>{head(<Btn className="ghost sm" onClick={() => open("queue")}>לרשימה</Btn>)}<div className="muted small" style={{ marginTop: 4 }}>{g.names.join(", ")}</div></>);
+  }
+  if (g.kind === "sub") {
+    return box(head(<Btn className="sm" onClick={() => goArea?.("club")}>קביעת מועד</Btn>));
+  }
+  // People lists: shown in place when few; otherwise one line + the full list.
+  const moneyKind = ["cancels", "items", "pays"].includes(g.kind);
+  if (moneyKind && !money) {
+    return box(head(<span className="muted small">ממתין למנהל הראשי</span>));
+  }
+  if (g.rows.length > INLINE_MAX || (g.kind === "pays" && g.rows.length > 2)) {
+    const target = g.kind === "pays" ? "payments" : g.kind === "joins" ? null : "reviews";
+    return box(head(<Btn className="sm" onClick={() => (target ? open(target) : goArea?.("players"))}>{g.kind === "pays" ? "לאישור" : "לטיפול"}</Btn>));
+  }
+  return list(<>
+    <div style={{ padding: "0 4px" }}>{head(null)}</div>
+    <div className="stack" style={{ gap: 8 }}>
+      {g.kind === "joins" && g.rows.map((j) => <JoinCard key={j.id} j={j} />)}
+      {g.kind === "pays" && g.rows.map((p) => <PayCard key={p.id} p={p} />)}
+      {g.kind === "items" && g.rows.map((it) => <ItemCard key={it.id} it={it} />)}
+      {g.kind === "cancels" && g.rows.map((c) => <CancelCard key={c.id} c={c} />)}
+    </div>
+  </>);
+}
+
+function JoinCard({ j }) {
+  const { run } = useApp();
+  return (
+    <AlertCard tone="ice" icon={<UserPlus size={18} />} kicker="בקשת הצטרפות" title={j.full_name} sub={<><span dir="ltr">{localPhone(j.phone)}</span>{j.admin_note ? ` · ${j.admin_note}` : ""}</>} avatar={j.avatar_url}>
+      <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/players/${j.id}`, { status: "active" }), { ok: `${j.full_name} אושר/ה 🎉` })}><Check size={16} /> אישור</Btn>
+      <Btn className="ghost sm" onClick={() => run(() => patch(`/api/admin/players/${j.id}`, { status: "blocked" }), { ok: "הבקשה נדחתה" })}>דחייה</Btn>
+    </AlertCard>
+  );
+}
+function PayCard({ p }) {
+  const { run } = useApp();
+  return (
+    <AlertCard tone="gold" icon={<Wallet size={18} />} kicker={`תשלום · ${shortDate(p.match_date)}`} title={p.player_name} sub={`${shekel(p.one_time_price)} · ${p.match_title}`} avatar={p.player_avatar_url}>
+      <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${p.id}`, { payment_confirmed: true }), { ok: "התשלום אושר" })}><Check size={16} /> שולם</Btn>
+      <PaymentLinkButton registrationId={p.id} name={p.player_name} />
+    </AlertCard>
+  );
+}
+function ItemCard({ it }) {
+  const { run } = useApp();
+  return (
+    <AlertCard tone="gold" icon={<Wallet size={18} />} kicker={`מחזור שנמחק · ${shortDate(it.match_date)}`} title={it.player_name}
+      sub={`שילם ${shekel(it.amount)} על ${it.match_title || "מחזור"} — המחזור נמחק. שום דבר לא הוחזר אוטומטית.`}>
+      <Btn className="sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: true }), { ok: `ניתן זיכוי ל${it.player_name}` })}><Gift size={16} /> זיכוי</Btn>
+      <Btn className="ghost sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: false, note: "טופל מחוץ לאפליקציה" }), { ok: "סומן כמטופל" })}>טופל בחוץ</Btn>
+    </AlertCard>
+  );
+}
+function CancelCard({ c }) {
+  const { run } = useApp();
+  return (
+    <AlertCard tone="flare" icon={<CircleAlert size={18} />}
+      kicker={`${c.reconfirm_state === "declined" ? "לא מגיע במועד החדש" : "ביטול"} · ${shortDate(c.match_date)}`}
+      title={c.player_name} avatar={c.player_avatar_url}
+      sub={<>
+        <span className={`chip ${moneyTone(c)}`} style={{ marginInlineEnd: 6 }}>{moneyLabel(c)}</span>
+        {c.cancellation_reason}
+        {c.reconfirm_state === "declined" && <div>המועד השתנה — זה לא ביטול של השחקן. {c.payment_confirmed && !c.is_monthly_member ? "מומלץ זיכוי." : ""}</div>}
+      </>}>
+      <Btn className="sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "אושר זיכוי", credited: true }), { ok: "ניתן זיכוי" })}><Gift size={16} /> זיכוי</Btn>
+      <Btn className="ghost sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "טופל ללא זיכוי" }), { ok: "סומן כמטופל" })}>בלי זיכוי</Btn>
+    </AlertCard>
+  );
+}
+
+// The full list of money decisions (when there are too many to show in place).
+function ReviewSheet({ open, onClose }) {
+  const { admin } = useApp();
+  return (
+    <Sheet open={open} onClose={onClose} kicker="דורש טיפול" title="ביטולים ותשלומים לטיפול">
+      <div className="stack">
+        {(admin.pendingCancellations || []).map((c) => <CancelCard key={c.id} c={c} />)}
+        {(admin.financialItems || []).map((it) => <ItemCard key={it.id} it={it} />)}
+        {!(admin.pendingCancellations || []).length && !(admin.financialItems || []).length && <p className="muted center">הכל טופל 👌</p>}
+      </div>
+    </Sheet>
   );
 }
 
@@ -335,30 +571,6 @@ function moneyLabel(c) {
   return c.payment_link_sent_at ? "ממתין לאישור תשלום" : "לא שילם";
 }
 const moneyTone = (c) => (c.is_monthly_member ? "volt" : c.payment_confirmed ? "gold" : "");
-
-/* ─── A published team is short: fill it from standby, nothing else moves ─── */
-function ShortTeams({ bundle }) {
-  const { admin } = useApp();
-  const [team, setTeam] = useState(null);
-  const short = (admin.understaffedTeams || []).filter(() => ["teams_draft", "teams_published"].includes(bundle.match.status));
-  if (!short.length) return null;
-  const standbyCount = bundle.registrations.filter((r) => r.status === "standby").length;
-  return (
-    <Reveal className="slab" style={{ borderColor: "color-mix(in srgb, var(--flare) 45%, transparent)" }} id="short-teams">
-      <div className="kicker" style={{ color: "var(--flare)" }}><Users size={13} /> קבוצות חסרות</div>
-      <div className="list" style={{ marginTop: 8 }}>
-        {short.map((t) => (
-          <div key={t.team_id} className="li" style={{ minHeight: 56 }}>
-            <span className="swatch" style={{ background: t.color_hex, width: 18, height: 18, borderRadius: 6, flex: "none" }} />
-            <span className="grow"><b>{t.color_name} · {t.pitch_label}</b><small>חסר{t.needed > 1 ? "ים" : ""} {t.needed} · {t.player_count}/{t.players_per_team}</small></span>
-            <button className="btn primary sm" onClick={() => setTeam(t)} disabled={!standbyCount}>{standbyCount ? "השלמה מהמתנה" : "אין בהמתנה"}</button>
-          </div>
-        ))}
-      </div>
-      <FillSheet team={team} bundle={bundle} onClose={() => setTeam(null)} />
-    </Reveal>
-  );
-}
 
 function FillSheet({ team, bundle, onClose }) {
   const { run } = useApp();
@@ -387,11 +599,10 @@ function FillSheet({ team, bundle, onClose }) {
 }
 
 /* ─── After a postponement: who confirmed the new date ─── */
-function Reconfirmations({ bundle }) {
+function ReconfirmSheet({ open, bundle, onClose }) {
   const { run, confirm } = useApp();
   const m = bundle.match;
   const asked = bundle.registrations.filter((r) => r.reconfirm_state);
-  if (!asked.length || ["finished", "stats_published"].includes(m.status)) return null;
   const active = (r) => ["attending", "payment_pending", "standby"].includes(r.status);
   const confirmed = asked.filter((r) => r.reconfirm_state === "confirmed" && active(r));
   const pending = asked.filter((r) => r.reconfirm_state === "pending" && active(r));
@@ -400,8 +611,8 @@ function Reconfirmations({ bundle }) {
   const teamOf = (r) => findAssignment(bundle, r.player_id)?.team;
   const release = (body, ok) => run(() => post(`/api/admin/matches/${m.id}/reconfirm/release`, body), { ok, reload: false });
   return (
-    <Reveal className="slab" id="reconfirmations" style={overdue && pending.length ? { borderColor: "color-mix(in srgb, var(--flare) 45%, transparent)" } : undefined}>
-      <div className="kicker"><CalendarClock size={13} /> אישורי הגעה למועד החדש</div>
+    <Sheet open={open} onClose={onClose} kicker="אישורי הגעה למועד החדש" title={`${pending.length} עוד לא אישרו`}>
+      <div className="stack" id="reconfirm-sheet">
       <div className="row wrap" style={{ gap: 6, margin: "8px 0" }}>
         <span className="chip volt"><UserCheck size={14} /> אישרו {confirmed.length}</span>
         <span className={`chip ${pending.length ? "gold" : ""}`}><Hourglass size={14} /> ממתינים {pending.length}</span>
@@ -435,7 +646,8 @@ function Reconfirmations({ bundle }) {
           if (ok) release({ all: true }, `${pending.length} שוחררו`);
         }}>שחרור כל מי שלא אישר ({pending.length})</Btn>
       )}
-    </Reveal>
+    </div>
+    </Sheet>
   );
 }
 
@@ -540,10 +752,11 @@ export function PaymentLinkButton({ registrationId, name, path }) {
 
 /* ─── Create / edit fixture ─── */
 function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
-  const { run, loadAdmin, adminSel, confirm, data } = useApp();
+  const { run, loadAdmin, adminSel, confirm, data, admin } = useApp();
   const isFullAdmin = data.user.role === "admin";
   const offerPush = useOfferPush();
-  const blank = { title: "", match_date: nextSunday(), starts_at: "21:30", location: "", teams_per_pitch: 3, players_per_team: 5, one_time_price: 39, banner: "", open_members: false, open_ones: false };
+  // New rounds start from the club's current price (its latest round).
+  const blank = { title: "", match_date: nextSunday(), starts_at: "21:30", location: "", teams_per_pitch: 3, players_per_team: 5, one_time_price: Number(admin?.fixtures?.[0]?.one_time_price ?? 39), banner: "", open_members: false, open_ones: false };
   // With people registered, a new date/time/place is a postponement — its own flow.
   const viaPostpone = Boolean(editing) && registered > 0;
   const [f, setF] = useState(blank);
@@ -585,7 +798,7 @@ function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
         if (moved) offerPush(`${f.title || "המחזור"} נדחה`, `המחזור הועבר ל־${displayDate(f.match_date)} בשעה ${f.starts_at}. ההרשמה שלך נשארת בתוקף — אם לא תוכל להגיע, אפשר לבטל באפליקציה.`, "match", "הרשומים למחזור", { matchId: editing.id });
       }
     } else {
-      const r = await run(() => post("/api/admin/matches", { title: f.title || `מחזור ${displayDate(f.match_date)}`, matchDate: f.match_date, startsAt: f.starts_at, location: f.location, teamsPerPitch: f.teams_per_pitch, playersPerTeam: f.players_per_team, oneTimePrice: f.one_time_price, banner: f.banner || null, membersCanRegister: f.open_members, oneTimersCanRegister: f.open_ones }), { reloadAdmin: false });
+      const r = await run(() => post("/api/admin/matches", { title: f.title || `מחזור ${displayDate(f.match_date)}`, matchDate: f.match_date, startsAt: f.starts_at, location: f.location, teamsPerPitch: f.teams_per_pitch, playersPerTeam: f.players_per_team, ...(isFullAdmin ? { oneTimePrice: f.one_time_price } : {}), banner: f.banner || null, membersCanRegister: f.open_members, oneTimersCanRegister: f.open_ones }), { reloadAdmin: false });
       if (r) { await loadAdmin({ matchId: r.match.id }); onClose(); burst(); }
     }
   }
@@ -614,7 +827,9 @@ function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
           <span><b>שחקנים בקבוצה</b></span><Stepper value={f.players_per_team} onChange={set("players_per_team")} min={1} max={11} />
         </div>
         <div className="chip volt" style={{ justifySelf: "start" }}>מגרש מלא = {f.teams_per_pitch * f.players_per_team} שחקנים · מגרשים נפתחים אוטומטית</div>
-        <Field label="מחיר לחד־פעמי (₪)" type="number" inputMode="numeric" value={f.one_time_price} onChange={(v) => set("one_time_price")(Number(v))} />
+        {isFullAdmin
+          ? <Field label="מחיר לחד־פעמי (₪)" type="number" inputMode="numeric" value={f.one_time_price} onChange={(v) => set("one_time_price")(Number(v))} />
+          : <div className="muted small">מחיר לחד־פעמי: {shekel(f.one_time_price)} (המחיר של המועדון — משנה המנהל הראשי)</div>}
         <Field label="הודעה לשחקנים (באנר)" value={f.banner} onChange={set("banner")} />
         {!editing && (
           <div className="slab flat tight">

@@ -46,10 +46,16 @@ test("first-time admin: how far is the invite link?", async ({ page }) => {
   await login(page, W().admin.phone);
   const f = flow(page, "Admin · find & copy the invite link", "first-time admin");
   await f.tap(page.locator("nav.dock button", { hasText: "ניהול" }));
-  await f.tap(page.locator(".seg button", { hasText: "מועדון" }).first());
-  await f.tap(page.locator(".seg button", { hasText: "הגדרות" }));
+  // The shortest route the app offers: since Batch 5 the invite card is on top
+  // of the players panel (the old route was מועדון → הגדרות).
+  const inPlayers = await page.locator(".seg button", { hasText: "שחקנים" }).first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+  if (inPlayers) await f.tap(page.locator(".seg button", { hasText: "שחקנים" }).first());
+  if (!inPlayers || !(await page.locator("#invite-card").waitFor({ timeout: 3000 }).then(() => true).catch(() => false))) {
+    await f.tap(page.locator(".seg button", { hasText: "מועדון" }).first());
+    await f.tap(page.locator(".seg button", { hasText: "הגדרות" }));
+  }
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await f.tap(page.getByRole("button", { name: /העתקה/ }));
+  await f.tap(page.getByRole("button", { name: /העתקה/ }).first());
   await toast(page, "הקישור הועתק");
   const m = f.done();
   const link = await page.evaluate(() => navigator.clipboard.readText());
