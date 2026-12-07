@@ -40,7 +40,9 @@ test("unpaid one-timer cancels — admin decides 'no credit' (unjustified)", asy
     const sub = await card.innerText();
     await card.getByRole("button", { name: "בלי זיכוי" }).click();
     await ap.waitForTimeout(800);
-    if (!/לא שילם|ממתין לתשלום|לא שולם/.test(sub)) finding({
+    // "ממתין לאישור תשלום" (approved wording 2026-12-07): the app only knows
+    // the payment isn't confirmed — the player may have paid outside it.
+    if (!/לא שילם|ממתין לתשלום|לא שולם|ממתין לאישור תשלום/.test(sub)) finding({
       id: "N-C01", area: "Admin · cancellations", severity: "medium", persona: "experienced admin",
       title: "Cancellation alerts don't say whether the player had paid",
       steps: ["A one-time player who never paid cancels", "Admin opens the round screen alerts"],

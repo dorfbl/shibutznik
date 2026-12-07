@@ -3141,6 +3141,17 @@ function AdminView({ data, reload, refreshAll, user, selectedMatchId, setSelecte
       showToast(setToast, "השרת לא זמין, הפעולה לא בוצעה", "error");
       return null;
     }
+    if (!response.ok && payload?.nextUrl) {
+      // A financial flow that only the new app has (summary + confirmation):
+      // say so and offer to open it there, instead of a bare failure.
+      askConfirm({
+        title: "הפעולה הזו נעשית באפליקציה החדשה",
+        text: payload.error,
+        confirmLabel: "פתיחת האפליקציה החדשה",
+        onConfirm: () => { window.location.href = payload.nextUrl; }
+      });
+      return payload;
+    }
     if (!response.ok) {
       showToast(setToast, payload.error || `הפעולה נכשלה (${response.status})`, "error");
       // 409: another admin changed this first — show what is true now.

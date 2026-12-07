@@ -222,7 +222,7 @@ function defaultDeadline(sub) {
 function DeadlineLine({ sub }) {
   const { run } = useApp();
   const [value, setValue] = useState(null);
-  if (!sub.payment_deadline) return <div className="muted small">פורסם בלי מועד לתשלום (לפני העדכון) — אף אחד לא מאבד מנוי אוטומטית.</div>;
+  if (!sub.payment_deadline) return <NoDeadline sub={sub} />;
   if (value !== null) {
     return (
       <div className="row wrap" style={{ gap: 8 }}>
@@ -239,6 +239,45 @@ function DeadlineLine({ sub }) {
       </span>
       {!sub.transition_at && <button className="btn ghost xs" onClick={() => setValue(localInput(new Date(sub.payment_deadline)))}>שינוי</button>}
     </div>
+  );
+}
+
+// A month published before deadlines existed: say so, and let the admin set
+// one after seeing who it affects. Nothing changes for anyone until then —
+// and the deadline must be in the future, so no immediate change-over.
+function NoDeadline({ sub }) {
+  const { run } = useApp();
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [deadline, setDeadline] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    setDeadline(defaultDeadline(sub));
+    api(`/api/admin/subscriptions/${sub.id}/publish-preview`).then(setPreview).catch(() => setPreview({ error: true }));
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const p = preview && !preview.error ? preview : null;
+  return (
+    <>
+      <div className="slab flat tight stack" id="sub-no-deadline" style={{ gap: 6, borderColor: "color-mix(in srgb, var(--gold) 45%, transparent)" }}>
+        <b style={{ color: "var(--gold)" }}>לחודש הזה אין מועד לתשלום</b>
+        <span className="small muted">הוא פורסם לפני שהיו מועדים. בלי מועד אף אחד לא עובר לחד־פעמי, גם אם לא שילם.</span>
+        <Btn className="sm" onClick={() => setOpen(true)}>קביעת מועד לתשלום</Btn>
+      </div>
+      <Sheet open={open} onClose={() => setOpen(false)} kicker="מועד לתשלום" title={monthLabel(sub.year, sub.month)}>
+        {!p ? <div className="muted center">{preview?.error ? "לא הצלחנו לטעון" : "טוען…"}</div> : (
+          <div className="stack lg">
+            <Field label="מועד אחרון לתשלום" type="datetime-local" value={deadline} onChange={setDeadline} hint="רק מועד עתידי — שום דבר לא משתנה עכשיו" />
+            <span className="small">• {p.at_risk.length ? `${p.at_risk.length} מנויים עוד לא שילמו ויקבלו הודעה עם הסכום והמועד` : "כל המנויים כבר שילמו"}. אף אחד לא מאבד מנוי עכשיו.</span>
+            <span className="small">• במועד: מי שלא שילם על החודש עובר לחד־פעמי (ההרשאות של מנהלים לא משתנות). תשלום מאוחר מחזיר את המנוי.</span>
+            {p.at_risk.length > 0 && <div className="row wrap" style={{ gap: 6 }}>{p.at_risk.map((m) => <span key={m.id} className="chip">{m.name}</span>)}</div>}
+            <Btn className="primary block" disabled={!deadline} onClick={async () => {
+              const r = await run(() => patch(`/api/admin/subscriptions/${sub.id}`, { paymentDeadline: new Date(deadline).toISOString() }), { reload: false, ok: "נקבע מועד — המנויים קיבלו הודעה" });
+              if (r) setOpen(false);
+            }}>קביעת המועד</Btn>
+          </div>
+        )}
+      </Sheet>
+    </>
   );
 }
 

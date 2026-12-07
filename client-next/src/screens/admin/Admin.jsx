@@ -332,7 +332,7 @@ function moneyLabel(c) {
   if (c.is_monthly_member) return "מנוי";
   if (c.paid_with_credit) return "שילם בזיכוי";
   if (c.payment_confirmed) return `שילם ${shekel(c.one_time_price)}`;
-  return c.payment_link_sent_at ? "לא שולם — אולי שילם מחוץ לאפליקציה, בדקו" : "לא שילם";
+  return c.payment_link_sent_at ? "ממתין לאישור תשלום" : "לא שילם";
 }
 const moneyTone = (c) => (c.is_monthly_member ? "volt" : c.payment_confirmed ? "gold" : "");
 

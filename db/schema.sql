@@ -318,8 +318,13 @@ CREATE TABLE notification_log (
   -- Payment / subscription notices (see 021): the month, and a key that
   -- makes a notice unique per club (retries never create a second copy).
   subscription_id  UUID REFERENCES monthly_subscriptions(id) ON DELETE SET NULL,
-  dedupe_key       TEXT
+  dedupe_key       TEXT,
+  -- Delayed push for seat changes before lineups (see 022): sent at
+  -- push_after unless the notice was withdrawn first; pushed_at claims it once.
+  push_after       TIMESTAMPTZ,
+  pushed_at        TIMESTAMPTZ
 );
+CREATE INDEX notification_log_push_due ON notification_log (push_after) WHERE push_after IS NOT NULL AND pushed_at IS NULL;
 CREATE UNIQUE INDEX notification_log_dedupe ON notification_log (org_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
 -- Money that needs an admin decision but whose registration no longer

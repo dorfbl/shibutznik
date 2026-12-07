@@ -38,7 +38,7 @@ export default defineConfig({
     {
       command: "node server/index.js",
       url: "http://127.0.0.1:3991/api/health",
-      env: { ...process.env, VAPID_PUBLIC_KEY: "", VAPID_PRIVATE_KEY: "", API_PORT: "3991", WEB_ORIGIN: "http://127.0.0.1:4217", SUBSCRIPTION_DEADLINE_TICK_MS: "1000" },
+      env: { ...process.env, VAPID_PUBLIC_KEY: "", VAPID_PRIVATE_KEY: "", API_PORT: "3991", WEB_ORIGIN: "http://127.0.0.1:4217", SUBSCRIPTION_DEADLINE_TICK_MS: "1000", QUEUE_PUSH_DELAY_MS: "4000" },
       reuseExistingServer: false, timeout: 30_000
     },
     {

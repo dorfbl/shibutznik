@@ -105,28 +105,55 @@ test("capacity cut after payment: bumped to standby once, money and credit kept,
   await invariants(m.id, "capacity cut");
 });
 
-test("before lineups: one cancellation empties the pitch — the others are told once, then seated again", async () => {
+// Before lineups, seat changes are told in-app at once but pushed only after
+// a delay (QUEUE_PUSH_DELAY_MS, 4 s in the audit config); a change that flips
+// back within that window is withdrawn — no "lost your seat / got it back"
+// pair (decision of 2026-12-07). The history keeps every transition.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const queueKinds = async (p, m) => (await notices(p, { matchId: m.id })).map((n) => n.kind).filter((k) => ["promotion", "demotion"].includes(k));
+
+test("before lineups: a seat lost and regained quickly sends nothing; a lasting change is told once, pushed later", async () => {
   const m = await round("R03b", "2028-02-06", { teams: 2, size: 2 });
   const ps = await oneTimers(W().ones.slice(10, 15), 0);
   for (const p of ps.slice(0, 4)) await register(m, p);
   state("R03b pitch full: 4 seated", 4, seatedOf(await bundle(m.id)).length);
+  const pending = await notices(ps[1], { kind: "promotion", matchId: m.id });
+  state("R03b seated notice written at once, push held back", "1 · delayed", `${pending.length} · ${pending[0]?.push_after && !pending[0]?.pushed_at ? "delayed" : "now"}`);
+  // Someone cancels right away: the pitch is incomplete again.
   await cancel(m, ps[0]);
-  const b = await bundle(m.id);
-  state("R03b after one cancel nobody is seated (pitch incomplete)", 0, seatedOf(b).length);
-  for (const p of ps.slice(1, 4)) {
-    const n = await notices(p, { kind: "demotion", matchId: m.id });
-    state(`R03b ${p.name} told once: pitch no longer full`, "1 · full", `${n.length} · ${/לא מלא/.test(n[0]?.title || "") ? "full" : n[0]?.title}`);
-  }
-  state("R03b the player who cancelled gets no standby notice", 0, (await notices(ps[0], { kind: "demotion", matchId: m.id })).length);
+  state("R03b after one cancel nobody is seated (status always accurate)", 0, seatedOf(await bundle(m.id)).length);
+  for (const p of ps.slice(1, 3)) state(`R03b ${p.name}: seated + unseated within the window → no notice left`, "", (await queueKinds(p, m)).join(","));
+  // ps[3] filled the pitch with their own tap and saw the seat on screen (no
+  // notice then) — so losing it is a real change for them, and they're told.
+  state(`R03b ${ps[3].name}: saw the seat on screen, so the loss is told`, "demotion", (await queueKinds(ps[3], m)).join(","));
+  const hist = await q("SELECT after_value FROM audit_log WHERE action = 'queue_status_changed' AND after_value->>'matchId' = $1 AND after_value->>'playerId' = $2 ORDER BY created_at", [m.id, ps[1].id]);
+  state("R03b history keeps both transitions", "standby→payment_pending,payment_pending→standby", hist.map((h) => `${h.after_value.from}→${h.after_value.to}`).join(","));
+
+  // The pitch fills again and stays full: told once, pushed after the delay.
   await register(m, ps[4]);
-  // Promotions: once when the pitch first filled (except ps[3], whose own
-  // registration filled it — they saw it on screen), once when it refilled.
-  for (const p of ps.slice(1, 4)) state(`R03b ${p.name} seated-notice per real fill`, p === ps[3] ? 1 : 2, (await notices(p, { kind: "promotion", matchId: m.id })).length);
-  // …and once more down: every real change is one notice, in order, never repeated.
+  await wait(6000);
+  const told = await notices(ps[1], { kind: "promotion", matchId: m.id });
+  state("R03b lasting seat: one notice, push sent after the delay", "1 · pushed", `${told.length} · ${told[0]?.pushed_at ? "pushed" : "not yet"}`);
+  // Losing it again later (after the push went out) is a real change: told once.
   await cancel(m, ps[4]);
-  const seq = (await notices(ps[1], { matchId: m.id })).map((n) => n.kind).filter((k) => ["promotion", "demotion"].includes(k)).join(",");
-  state("R03b every real change is one notice, in order", "promotion,demotion,promotion,demotion", seq);
+  state("R03b later seat loss is told", "promotion,demotion", (await queueKinds(ps[1], m)).join(","));
+  state("R03b the player who cancelled gets no standby notice", 0, (await notices(ps[0], { kind: "demotion", matchId: m.id })).length);
   await invariants(m.id, "pitch dissolves and refills");
+});
+
+test("after lineups are published a seat change is pushed at once", async () => {
+  const m = await round("R03b", "2028-02-08", { teams: 2, size: 2 });
+  const ps = await oneTimers(W().ones.slice(0, 6), 0);
+  for (const p of ps.slice(0, 4)) await register(m, p);
+  await patchMatch(m.id, { status: "teams_draft" });
+  await patchMatch(m.id, { approved_pitch_count: 2 });
+  const a = await adminApi();
+  for (const p of ps.slice(4, 6)) await a("POST", `/api/admin/matches/${m.id}/registrations`, { playerId: p.id, status: "attending" });
+  await patchMatch(m.id, { status: "teams_published" });
+  await patchMatch(m.id, { approved_pitch_count: 1 });
+  const n = (await notices(ps[5], { kind: "demotion", matchId: m.id }))[0];
+  state("R03b published lineups: seat loss told immediately (no delay)", "told · immediate", `${n ? "told" : "none"} · ${n && !n.push_after ? "immediate" : "delayed"}`);
+  await invariants(m.id, "published seat loss");
 });
 
 test("cancelling after registration closed: allowed until games start; promotion and short-team alert follow", async ({ page }) => {

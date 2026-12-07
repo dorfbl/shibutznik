@@ -43,6 +43,13 @@ export function TeamsSheet({ open, onClose }) {
     if (r?.balance) toast(r.balance.bench ? `אוזן מחדש ⚡ · ${r.balance.bench} על הספסל` : "אוזן מחדש ⚡");
   }
   const capPitch = Number(m.teams_per_pitch) * Number(m.players_per_team);
+  // Registration order decides who plays; seniority only decides the pitch.
+  // When a senior waits on the bench while non-seniors play on the senior
+  // pitch, say so — the admin may swap them by hand (nothing is automatic).
+  const seniorPitch = bundle.pitches.find((p) => p.is_senior);
+  const benchSeniors = pool.filter((p) => p.is_senior_pitch);
+  const juniorsOnSenior = seniorPitch ? seniorPitch.teams.flatMap((t) => t.players).filter((p) => !playerById.get(p.id)?.is_senior_pitch).length : 0;
+  const seniorConflict = benchSeniors.length > 0 && juniorsOnSenior > 0;
   const openPitches = bundle.pitches.filter((p) => p.teams.some((t) => t.players.length < m.players_per_team));
   const placeBench = (body, label) => run(() => post(`/api/admin/matches/${m.id}/place-bench`, body), { ...silent, ok: label });
 
@@ -127,6 +134,11 @@ export function TeamsSheet({ open, onClose }) {
               <span className="muted small" id="bench-why">
                 {pool.length} רשומים עם מקום ובלי קבוצה{pool.length < capPitch ? ` — לא מספיק למגרש מלא נוסף (${pool.length}/${capPitch})` : ""}. שבצו ידנית, השלימו מגרש עם מקומות פנויים, או פתחו מגרש חסר.
               </span>
+              {seniorConflict && (
+                <span className="small" id="senior-conflict" style={{ color: "var(--gold)", fontWeight: 700 }}>
+                  {benchSeniors.map((p) => p.full_name).join(", ")} — שחקן/י מגרש בכיר על הספסל, כי נרשמו מאוחר יותר. במגרש הבכיר משחקים {juniorsOnSenior} שאינם בכירים. אפשר להחליף ידנית (הקישו על שחקן ואז על שחקן אחר).
+                </span>
+              )}
               <div className="row wrap" style={{ gap: 6 }}>
                 {openPitches.map((p) => <Btn key={p.id} className="xs" onClick={() => placeBench({ pitchId: p.id }, `שובצו ב${p.label}`)}>שיבוץ ב{p.label}</Btn>)}
                 <Btn className="xs" onClick={async () => { if (await confirm({ title: `לפתוח מגרש חסר ל־${pool.length} שחקנים?`, text: `ייפתח מגרש חדש עם ${m.teams_per_pitch} קבוצות, והשחקנים מהספסל יחולקו ביניהן לפי דירוג. הקבוצות יהיו חסרות (${pool.length}/${capPitch}).`, swipe: false, confirmLabel: "פתיחת מגרש חסר" })) placeBench({ newPitch: true }, "נפתח מגרש חסר"); }}><Plus size={13} /> מגרש חסר</Btn>

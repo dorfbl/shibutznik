@@ -78,7 +78,7 @@ export function PaymentsSheet({ open, onClose }) {
 
         <Group title="ממתינים לאישור ביטול" tone="flare" icon={<Gift size={14} />} list={review} empty="אין ביטולים שמחכים להחלטה">
           {review.map((r) => (
-            <Row key={r.id} r={r} tag={r.is_monthly_member ? "מנוי" : r.paid_with_credit && r.payment_confirmed ? "שילם בזיכוי" : r.payment_confirmed ? `שילם ${shekel(m.one_time_price)}` : r.payment_link_sent_at ? "לא שולם — אולי שילם מחוץ לאפליקציה, בדקו" : "לא שילם"}>
+            <Row key={r.id} r={r} tag={r.is_monthly_member ? "מנוי" : r.paid_with_credit && r.payment_confirmed ? "שילם בזיכוי" : r.payment_confirmed ? `שילם ${shekel(m.one_time_price)}` : r.payment_link_sent_at ? "ממתין לאישור תשלום" : "לא שילם"}>
               {money && <Btn className="sm" onClick={() => run(() => patch(`/api/admin/registrations/${r.id}`, { cancellation_review: "אושר זיכוי", credited: true }), { ok: "ניתן זיכוי", reload: false })}><Gift size={15} /> זיכוי</Btn>}
               {money && <Btn className="ghost sm" onClick={() => run(() => patch(`/api/admin/registrations/${r.id}`, { cancellation_review: "טופל ללא זיכוי" }), { ok: "סומן כמטופל", reload: false })}>בלי זיכוי</Btn>}
             </Row>

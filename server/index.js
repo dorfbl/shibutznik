@@ -1268,6 +1268,22 @@ app.patch("/api/admin/subscriptions/:id", asyncRoute(async (req, res) => {
     [id, orgId, pricePerMatch === undefined ? null : Number(pricePerMatch), matchDates === undefined ? null : JSON.stringify(matchDates), deadline ? deadline.toISOString() : null]
   );
   if (matchDates !== undefined) await settleRainCredits(id, orgId, rows[0].match_dates.length, req.user.id);
+  // An already-open month gets its first deadline (months published before
+  // deadlines existed): the members who still have to pay are told once —
+  // nothing changes for them until the deadline itself.
+  if (deadline && rows[0].status === "open" && !before[0].payment_deadline) {
+    const { rows: members } = await query(
+      `SELECT p.id FROM players p WHERE p.org_id = $1 AND p.is_monthly_member AND p.status = 'active'
+         AND NOT EXISTS (SELECT 1 FROM subscription_signups s WHERE s.subscription_id = $2 AND s.player_id = p.id AND s.paid)`,
+      [orgId, id]
+    );
+    const item = await recordNotification({ query }, {
+      orgId, playerIds: members.map((m) => m.id), kind: "subscription_open", subscriptionId: id, dedupeKey: `subscription_open:${id}`,
+      senderId: req.user.id, title: `מועד לתשלום המנוי ל־${rows[0].month}/${rows[0].year}`,
+      body: `${rows[0].match_dates.length} משחקים · ${subscriptionTotal(rows[0])} ₪. כדי להישאר מנוי צריך לשלם עד ${heDeadline(deadline)}. המנוי הנוכחי שלך בתוקף עד אז.`
+    });
+    pushRecorded([item]);
+  }
   await query(
     `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
      VALUES ($1, $2, 'admin_update_subscription', 'monthly_subscription', $3, $4, $5)`,
@@ -1339,6 +1355,7 @@ app.post("/api/admin/subscriptions/:id/publish", asyncRoute(async (req, res) => 
   const { id } = req.params;
   const orgId = req.user.org_id;
   const deadline = req.body.deadline ? new Date(req.body.deadline) : null;
+  if (!req.body.deadline) return res.status(428).json({ error: "פרסום חודש נעשה באפליקציה החדשה — שם רואים מי צריך לשלם וקובעים מועד אחרון לתשלום", code: "deadline_required", nextUrl: NEXT_APP_URL });
   if (!deadline || Number.isNaN(deadline.getTime())) return res.status(400).json({ error: "יש לבחור מועד אחרון לתשלום" });
   if (deadline.getTime() <= Date.now()) return res.status(400).json({ error: "המועד האחרון לתשלום כבר עבר — בחרו מועד עתידי" });
   const outcome = await withClient(async (client) => {
@@ -1376,6 +1393,29 @@ app.post("/api/admin/subscriptions/:id/publish", asyncRoute(async (req, res) => 
   pushRecorded(outcome.pushes);
   res.json({ subscription: await subscriptionWithSignups(id, orgId), resetCount: 0 });
 }));
+
+// Delayed pushes (queue notices before lineups, migration 022): each due
+// notice is claimed once (`pushed_at`) and pushed if it still exists —
+// a notice withdrawn because the seat flipped back is simply gone.
+const QUEUE_PUSH_DELAY_MS = Number(process.env.QUEUE_PUSH_DELAY_MS) || 10 * 60_000;
+let delayedPushesRunning = false;
+async function processDelayedPushes() {
+  if (delayedPushesRunning) return;
+  delayedPushesRunning = true;
+  try {
+    const { rows } = await query(
+      `UPDATE notification_log n SET pushed_at = now()
+       WHERE n.push_after IS NOT NULL AND n.push_after <= now() AND n.pushed_at IS NULL
+       RETURNING n.id, n.title, n.body,
+         ARRAY(SELECT player_id FROM notification_recipients r WHERE r.notification_id = n.id) AS player_ids`
+    );
+    await pushRecorded(rows.map((row) => ({ id: row.id, title: row.title, body: row.body, playerIds: row.player_ids })));
+  } catch (error) {
+    console.error("delayed push failed", error.message);
+  } finally {
+    delayedPushesRunning = false;
+  }
+}
 
 // The deadline change-over (D3). Runs at start-up and once a minute, and
 // claims each month with a conditional UPDATE before doing anything, so it
@@ -1484,7 +1524,7 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
     const { rows: playerRows } = await client.query("SELECT credits, is_monthly_member FROM players WHERE id = $1 FOR UPDATE", [signup.player_id]);
     if (paid === Boolean(signup.paid)) return { status: 200, changed: false };
     if (!paid && req.body.reverse !== true) {
-      return { status: 428, error: "ביטול תשלום מנוי דורש אישור מפורש", code: "confirm_reversal" };
+      return { status: 428, error: "ביטול תשלום מנוי נעשה באפליקציה החדשה — היא מסבירה מה יקרה למנוי ולזיכויים ומבקשת אישור", code: "confirm_reversal", nextUrl: NEXT_APP_URL };
     }
     let membership;
     if (paid) {
@@ -1543,7 +1583,7 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
     );
     return { status: 200, changed: true };
   });
-  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, nextUrl: outcome.nextUrl });
   if (outcome.changed) await rebalanceOpenRounds(orgId);
   res.json(await subscriptionWithSignups(subId, orgId));
 }));
@@ -1684,6 +1724,8 @@ app.delete("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async
 // stats_admin shares full access to) — worth the one extra role check.
 // Money, credits and subscriptions are full-admin only (D1); assistants
 // keep the matchday. Checked per endpoint and per field.
+// Where the classic app sends people for flows that only /next/ has.
+const NEXT_APP_URL = "/next/";
 function requireFinancialAdmin(req, res) {
   if (req.user.role !== "admin") {
     res.status(403).json({ error: "פעולה כספית שמורה למנהל ראשי", code: "full_admin_only" });
@@ -1727,17 +1769,20 @@ const NOTIFICATION_KIND_LABEL = {
 // (unique index, see migration 021) — a retry, a refresh or two admins at
 // the same moment never create a second copy. Returns null when nothing new
 // was written, so nothing is pushed either.
-async function recordNotification(db, { orgId, playerIds, title, body, kind, matchId = null, subscriptionId = null, dedupeKey = null, senderId = null, push = true }) {
+// `pushAfter`: write the in-app notice now but push it only later (see
+// processDelayedPushes) — it may still be withdrawn before then.
+async function recordNotification(db, { orgId, playerIds, title, body, kind, matchId = null, subscriptionId = null, dedupeKey = null, senderId = null, push = true, pushAfter = null }) {
   const ids = [...new Set(playerIds.filter(Boolean))];
   if (!ids.length) return null;
   const { rows } = await db.query(
-    `INSERT INTO notification_log (org_id, sender_id, title, body, audience_type, audience_label, recipient_count, kind, match_id, subscription_id, dedupe_key)
-     VALUES ($1, $2, $3, $4, 'system', $5, $6, $7, $8, $9, $10)
+    `INSERT INTO notification_log (org_id, sender_id, title, body, audience_type, audience_label, recipient_count, kind, match_id, subscription_id, dedupe_key, push_after)
+     VALUES ($1, $2, $3, $4, 'system', $5, $6, $7, $8, $9, $10, $11)
      ON CONFLICT (org_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
      RETURNING id`,
-    [orgId, senderId, title, body, NOTIFICATION_KIND_LABEL[kind] || kind, ids.length, kind, matchId, subscriptionId, dedupeKey]
+    [orgId, senderId, title, body, NOTIFICATION_KIND_LABEL[kind] || kind, ids.length, kind, matchId, subscriptionId, dedupeKey, pushAfter]
   );
   if (!rows[0]) return null;
+  if (pushAfter) push = false;
   await db.query(
     "INSERT INTO notification_recipients (notification_id, player_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
     [rows[0].id, ids]
@@ -2884,7 +2929,7 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
     if (paymentChange === false) {
       if (before[0].is_monthly_member) { res.status(400).json({ error: "שחקן מנוי — אין תשלום על המחזור לבטל" }); return null; }
       if (req.body.reverse !== true) {
-        res.status(428).json({ error: "ביטול תשלום דורש אישור מפורש", code: "confirm_reversal" }); return null;
+        res.status(428).json({ error: "ביטול תשלום נעשה באפליקציה החדשה — היא מסבירה מה יקרה למקום ולזיכוי ומבקשת אישור", code: "confirm_reversal", nextUrl: NEXT_APP_URL }); return null;
       }
     }
     const { rows } = await client.query(
@@ -3233,7 +3278,7 @@ app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
     const summary = await deletionSummary(client, match);
     if (summary.blocked) return { status: 409, error: summary.blocked, code: "has_results" };
     // Explicit confirmation of exactly what will happen.
-    if (req.body?.confirm !== true) return { status: 428, error: "מחיקת מחזור דורשת אישור", code: "confirm_delete", summary };
+    if (req.body?.confirm !== true) return { status: 428, error: "מחיקת מחזור נעשית באפליקציה החדשה — היא מראה קודם מה יקרה לתשלומים ולזיכויים, ומבקשת אישור", code: "confirm_delete", summary, nextUrl: NEXT_APP_URL };
     const when = `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}`;
     const pushes = [];
     for (const r of summary.credits_restored) {
@@ -3282,7 +3327,7 @@ app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
     );
     return { status: 200, summary, pushes };
   });
-  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, summary: outcome.summary });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, summary: outcome.summary, nextUrl: outcome.nextUrl });
   pushRecorded(outcome.pushes);
   res.json({ ok: true, deleted: outcome.summary });
 }));
@@ -4070,6 +4115,14 @@ async function rebalanceInTransaction(client, matchId, quiet) {
         [registration.id, nextStatus, nextPaymentConfirmed]
       );
     }
+    // History of every automatic seat change, whether or not anyone is told.
+    if (registration.status !== nextStatus) {
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, NULL, 'queue_status_changed', 'registration', $2, $3)`,
+        [match.org_id, registration.id, JSON.stringify({ matchId, playerId: registration.player_id, from: registration.status, to: nextStatus, matchStatus: match.status })]
+      );
+    }
     if (registration.status === "standby" && nextStatus !== "standby" && registration.player_id !== quiet) {
       promoted.push({ ...registration, nextStatus });
     }
@@ -4083,11 +4136,8 @@ async function rebalanceInTransaction(client, matchId, quiet) {
   const pushes = [];
   for (const registration of promoted) {
     const when = `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}`;
-    pushes.push(await recordNotification(client, {
-      orgId: match.org_id,
-      playerIds: [registration.player_id],
+    pushes.push(await queueNotice(client, match, registration.player_id, {
       kind: "promotion",
-      matchId,
       title: registration.nextStatus === "payment_pending" ? "יש לך מקום — נשאר לשלם" : "יש לך מקום במחזור!",
       body: registration.nextStatus === "payment_pending"
         ? `התפנה מקום ב${when}. כדי לשמור אותו צריך לשלם ${match.one_time_price} ₪ — היכנסו לאפליקציה לתשלום.`
@@ -4110,11 +4160,8 @@ async function rebalanceInTransaction(client, matchId, quiet) {
     const kept = registration.is_monthly_member ? ""
       : registration.paid_with_credit && registration.payment_confirmed ? " הזיכוי ששילמת בו נשאר על ההרשמה."
         : registration.payment_confirmed ? " התשלום שלך נשמר." : "";
-    pushes.push(await recordNotification(client, {
-      orgId: match.org_id,
-      playerIds: [registration.player_id],
+    pushes.push(await queueNotice(client, match, registration.player_id, {
       kind: "demotion",
-      matchId,
       title: pitchIncomplete ? "חזרת להמתנה — המגרש כבר לא מלא" : "חזרת לרשימת ההמתנה",
       body: pitchIncomplete
         ? `${when}: מישהו ביטל ויש עכשיו ${registrations.length}/${capacity} נרשמים. כשיצטרף עוד שחקן המקום יחזור אליך אוטומטית.${kept}`
@@ -4122,6 +4169,33 @@ async function rebalanceInTransaction(client, matchId, quiet) {
     }));
   }
   return pushes;
+}
+
+// A seat change made by the queue. Once lineups are published it is told
+// (and pushed) at once. Before that, seats can flip back and forth as people
+// join and cancel, so the in-app notice is written now but pushed only after
+// QUEUE_PUSH_DELAY_MS; if the same player's seat flips back before that, the
+// pending notice is withdrawn and nothing new is written (net: no change, no
+// message). The history (queue_status_changed) keeps every transition.
+async function queueNotice(client, match, playerId, { kind, title, body }) {
+  if (["teams_published", "finished", "stats_published"].includes(match.status)) {
+    return recordNotification(client, { orgId: match.org_id, playerIds: [playerId], kind, matchId: match.id, title, body });
+  }
+  const { rows } = await client.query(
+    `SELECT n.id, n.kind FROM notification_log n JOIN notification_recipients r ON r.notification_id = n.id
+     WHERE r.player_id = $1 AND n.match_id = $2 AND n.kind IN ('promotion', 'demotion')
+       AND n.pushed_at IS NULL AND n.push_after > now()
+     ORDER BY n.created_at DESC LIMIT 1`,
+    [playerId, match.id]
+  );
+  if (rows[0]) {
+    await client.query("DELETE FROM notification_log WHERE id = $1", [rows[0].id]);
+    if (rows[0].kind !== kind) return null; // flipped back: nothing changed for the player
+  }
+  return recordNotification(client, {
+    orgId: match.org_id, playerIds: [playerId], kind, matchId: match.id, title, body,
+    pushAfter: new Date(Date.now() + QUEUE_PUSH_DELAY_MS)
+  });
 }
 
 // Drop a player from whatever team they hold on this match, if any — used
@@ -4884,6 +4958,7 @@ async function processScheduledNotifications() {
 setInterval(processScheduledNotifications, 60_000);
 setInterval(processSubscriptionDeadlines, Number(process.env.SUBSCRIPTION_DEADLINE_TICK_MS) || 60_000);
 setTimeout(processSubscriptionDeadlines, 2_000);
+setInterval(processDelayedPushes, Math.min(60_000, Math.max(500, Math.floor(QUEUE_PUSH_DELAY_MS / 4))));
 
 app.listen(port, "0.0.0.0", () => {
   console.log(`SQUADIO API listening on http://0.0.0.0:${port}`);
