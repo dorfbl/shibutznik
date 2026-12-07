@@ -2286,16 +2286,19 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   if ((touchesCredits || (is_monthly_member !== undefined && is_monthly_member !== null)) && !requireFinancialAdmin(req, res)) return;
   const { rows: before } = await query("SELECT * FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
   if (!before[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
-  // D1: assistants may rate players, keep notes, set the senior flag and
-  // approve/reject join requests. Identity, role and any other status change
-  // are the full admin's — refused only when the value really changes (the
-  // classic app resends unchanged fields), never partially applied.
+  // D1: assistants may rate players, keep notes and approve/reject join
+  // requests. Identity, role, any other status change and the permanent
+  // senior-pitch classification (decision of 2026-12-07) are the full
+  // admin's — refused only when the value really changes (the classic app
+  // resends unchanged fields), never partially applied. Placing a player on
+  // a pitch or team for one round stays with assistants (team endpoints).
   if (req.user.role !== "admin") {
     const changes = (field, value) => value !== undefined && value !== null && String(value) !== String(before[0][field] ?? "");
     const joinDecision = before[0].status === "pending" && ["active", "blocked"].includes(status);
     const refused = [
       changes("full_name", full_name) && "שם", changes("phone", phone) && "טלפון", changes("role", role) && "תפקיד",
-      changes("status", status) && !joinDecision && "סטטוס"
+      changes("status", status) && !joinDecision && "סטטוס",
+      is_senior_pitch !== undefined && is_senior_pitch !== null && Boolean(is_senior_pitch) !== Boolean(before[0].is_senior_pitch) && "סיווג שחקן מגרש בכיר"
     ].filter(Boolean);
     if (refused.length) return res.status(403).json({ error: `שינוי ${refused.join(", ")} שמור למנהל הראשי`, code: "full_admin_only" });
   }
@@ -2393,20 +2396,40 @@ const ACTIVITY_GROUPS = {
     "rain_credit_granted", "rain_credit_revoked", "admin_mark_signup_paid", "admin_mark_signup_unpaid", "admin_create_subscription",
     "admin_update_subscription", "admin_publish_subscription", "admin_unpublish_subscription", "admin_delete_subscription",
     "admin_delete_subscription_signup", "subscription_deadline_transition", "financial_item_resolved", "admin_send_payment_link",
-    "cancellation_auto_resolved", "player_subscribe", "player_cancel_subscription_signup"],
+    "cancellation_auto_resolved", "player_subscribe", "player_cancel_subscription_signup", "credit_correction"],
   round: ["admin_create_match", "admin_update_match", "admin_postpone_match", "admin_reconfirm_deadline", "admin_release_unconfirmed",
     "admin_autobalance", "admin_place_bench", "admin_assign_player", "admin_swap_players", "admin_fill_from_standby", "admin_move_to_standby",
     "admin_replace_registration", "admin_reorder_registration", "admin_add_registration", "admin_update_registration", "player_left_team",
     "player_attending", "player_not_attending", "stats_add_game", "player_add_game", "admin_update_game", "admin_add_goal", "admin_remove_goal",
-    "admin_delete_match", "queue_status_changed"],
+    "admin_delete_match", "queue_status_changed", "set_penalty_winner", "goal_removed", "goal_restored", "goal_updated", "game_ended",
+    "game_reopened", "admin_delete_game", "admin_publish_results", "admin_reopen_results"],
   players: ["player_signup", "admin_update_player", "admin_delete_player", "admin_add_player_note", "player_update_profile"],
   destructive: ["admin_delete_match", "admin_delete_player", "admin_delete_subscription", "admin_delete_subscription_signup",
-    "admin_release_unconfirmed", "admin_remove_goal", "payment_reversed", "admin_mark_signup_unpaid"]
+    "admin_release_unconfirmed", "admin_remove_goal", "payment_reversed", "admin_mark_signup_unpaid", "goal_removed", "admin_delete_game",
+    "admin_reopen_results", "credit_correction"]
 };
+// Assistants see the operational history of the matchday (decision of
+// 2026-12-07): registrations, attendance, standby, teams, postponements,
+// games, goals and results — filtered here, not just hidden in the UI. Money,
+// credits, refunds, subscriptions, roles/players and club configuration stay
+// with the full admin, and amounts are never sent to assistants.
+const ASSISTANT_ACTIVITY = ["admin_create_match", "admin_update_match", "admin_postpone_match", "admin_reconfirm_deadline",
+  "admin_release_unconfirmed", "admin_autobalance", "admin_place_bench", "admin_assign_player", "admin_swap_players",
+  "admin_fill_from_standby", "admin_move_to_standby", "admin_replace_registration", "admin_reorder_registration",
+  "admin_add_registration", "admin_update_registration", "player_left_team", "player_attending", "player_not_attending",
+  "queue_status_changed", "stats_add_game", "player_add_game", "admin_update_game", "admin_add_goal", "admin_remove_goal",
+  "admin_delete_game", "set_penalty_winner", "goal_removed", "goal_restored", "game_ended", "game_reopened", "goal_updated",
+  "admin_publish_results", "admin_reopen_results"];
 app.get("/api/admin/activity", asyncRoute(async (req, res) => {
   const orgId = req.user.org_id;
+  const full = req.user.role === "admin";
   const group = ACTIVITY_GROUPS[req.query.group] ? req.query.group : null;
-  const hidden = req.query.logins === "1" ? [] : ["login"];
+  let only = group ? ACTIVITY_GROUPS[group] : null;
+  if (!full) {
+    only = (only || ASSISTANT_ACTIVITY).filter((action) => ASSISTANT_ACTIVITY.includes(action));
+    if (!only.length) return res.status(403).json({ error: "היסטוריה זו שמורה למנהל הראשי", code: "full_admin_only" });
+  }
+  const hidden = req.query.logins === "1" && full ? [] : ["login"];
   if (group !== "round") hidden.push("queue_status_changed");
   const before = req.query.before && !Number.isNaN(Date.parse(req.query.before)) ? new Date(req.query.before).toISOString() : null;
   const { rows } = await query(
@@ -2426,13 +2449,15 @@ app.get("/api/admin/activity", asyncRoute(async (req, res) => {
        AND ($3::text[] IS NULL OR a.action = ANY($3::text[]))
        AND ($4::timestamptz IS NULL OR a.created_at < $4)
      ORDER BY a.created_at DESC LIMIT 50`,
-    [orgId, hidden, group ? ACTIVITY_GROUPS[group] : null, before]
+    [orgId, hidden, only, before]
   );
   res.json(rows.map((row) => ({
     ...row,
-    // Only what the list needs from the stored values.
+    // Only what the list needs from the stored values (no amounts for assistants).
     after_value: undefined,
-    detail: { amount: row.after_value?.amount, delta: row.after_value?.delta, from: row.after_value?.from, to: row.after_value?.to, reason: row.after_value?.reason },
+    detail: full
+      ? { amount: row.after_value?.amount, delta: row.after_value?.delta, from: row.after_value?.from, to: row.after_value?.to, reason: row.after_value?.reason }
+      : { from: row.after_value?.from, to: row.after_value?.to },
     money: ACTIVITY_GROUPS.money.includes(row.action),
     destructive: ACTIVITY_GROUPS.destructive.includes(row.action)
   })));

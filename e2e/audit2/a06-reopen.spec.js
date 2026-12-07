@@ -1,6 +1,6 @@
 // A06 · Finish → publish → reopen → correct → republish; then the next round.
 import { test, expect } from "@playwright/test";
-import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, swipe, adminHome, sheet, toast, coverage, patchMatch } from "./h.js";
+import { W, login, flow, finding, shot, state, adminState, bundle, apiAs, swipe, adminHome, sheet, toast, coverage, patchMatch, registrationSwitches } from "./h.js";
 
 const everyone = () => [...W().members, ...W().ones];
 const stats = async (id) => (await apiAs(W().admin.phone))("GET", `/api/players/${id}/stats`);
@@ -91,6 +91,7 @@ test("next round: create from the strip; players see the new one, old results st
   await f.type(sheet(page).getByLabel("תאריך"), "2026-12-15");
   await f.tap(sheet(page).getByRole("button", { name: "פתיחת המחזור" }));
   await page.waitForTimeout(1200);
+  await registrationSwitches(page);
   const prefilled = await page.getByRole("switch").filter({ hasText: "הרשמה למנויים" }).getAttribute("aria-checked");
   f.done({ copiesPreviousSettings: prefilled === "true" });
   const a = await apiAs(W().admin.phone);

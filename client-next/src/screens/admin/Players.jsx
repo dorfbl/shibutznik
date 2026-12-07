@@ -160,7 +160,9 @@ function PlayerSheet({ player, onClose }) {
         <div className="slab flat tight">
           {money && <Toggle on={player.is_monthly_member} onChange={(v) => save({ is_monthly_member: v }, v ? "סומן כמנוי" : "הוסר ממנויים")} label="מנוי חודשי" sub="נרשם בלי לשלם על כל מחזור" />}
           {!money && <div className="muted small" style={{ padding: "8px 4px" }}>{player.is_monthly_member ? "מנוי חודשי" : "לא מנוי"} · שינוי שמור למנהל הראשי</div>}
-          <Toggle on={player.is_senior_pitch} onChange={(v) => save({ is_senior_pitch: v })} label="שחקן מגרש בכיר" sub="משובץ קודם למגרש הבכיר" />
+          {money
+            ? <Toggle on={player.is_senior_pitch} onChange={(v) => save({ is_senior_pitch: v })} label="שחקן מגרש בכיר" sub="משובץ קודם למגרש הבכיר" />
+            : <div className="muted small" id="senior-readonly" style={{ padding: "8px 4px" }}>{player.is_senior_pitch ? "שחקן מגרש בכיר" : "לא מסווג כשחקן מגרש בכיר"} · הסיווג נקבע ע״י המנהל הראשי (שיבוץ למחזור — בבונה הקבוצות)</div>}
         </div>
 
         {money ? (

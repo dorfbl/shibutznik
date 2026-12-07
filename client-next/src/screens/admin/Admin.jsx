@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Check, CheckCircle2, ClipboardList, Crown, Flag, Megaphone, Pencil, Plus, Radio, Send, Shirt as ShirtIcon,
-  Trash2, Trophy, UserPlus, Users, Wallet, CircleAlert, CalendarPlus, Shuffle, Eye, EyeOff, Gift, CalendarClock, UserCheck, UserX, Hourglass
+  Trash2, Trophy, UserPlus, Users, Wallet, CircleAlert, CalendarPlus, Shuffle, Eye, EyeOff, Gift, CalendarClock, UserCheck, UserX, Hourglass, Lock
 } from "lucide-react";
 import { api, del, patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
@@ -86,9 +86,9 @@ function FixtureStrip({ onNew }) {
   const { admin, loadAdmin } = useApp();
   const current = admin.activeMatch?.match?.id;
   return (
-    <div className="hscroll">
+    <div className="hscroll fixture-strip">
       <button className="kpi" onClick={onNew} style={{ minWidth: 86, display: "grid", placeItems: "center", borderStyle: "dashed", color: "var(--volt)" }}>
-        <Plus size={26} /><small style={{ color: "var(--volt)" }}>מחזור חדש</small>
+        <Plus size={20} /><small style={{ color: "var(--volt)" }}>מחזור חדש</small>
       </button>
       {admin.fixtures.map((f) => (
         <motion.button key={f.id} whileTap={{ scale: 0.95 }} className="kpi" onClick={() => loadAdmin({ matchId: f.id })}
@@ -110,29 +110,40 @@ function Stages({ bundle, open }) {
   const regs = bundle.registrations;
   const count = (s) => regs.filter((r) => s.includes(r.status)).length;
   const seats = count(["attending", "payment_pending"]);
+  const regClosed = !m.members_can_register && !m.one_timers_can_register;
   // expect: refuse if another admin already moved the round to another stage.
   const setStatus = (status, ok) => run(() => patch(`/api/admin/matches/${m.id}`, { status, expect: { status: m.status } }), { ok });
 
   const body = {
     draft: (
-      <div className="stack">
-        {/* Say plainly when nobody can register yet (N-A01). */}
-        {!m.members_can_register && !m.one_timers_can_register && (
-          <div className="chip flare" role="status" style={{ height: "auto", whiteSpace: "normal", padding: "8px 12px" }}>
-            ההרשמה סגורה — שחקנים עוד לא יכולים להירשם. פתחו אותה כאן כשמוכנים
+      <div className="stack" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
+        {/* Say plainly when nobody can register (N-A01); the switches live
+            behind the registration chip in the header, as in later stages.
+            While nobody can play yet, opening registration comes first; once a
+            full pitch is registered, building teams does (A1-05). */}
+        {regClosed && !seats && (
+          <div role="status" id="registration-closed">
+            <button className="btn block" onClick={openRegistration} aria-label="ההרשמה סגורה — שחקנים לא יכולים להירשם. פתיחת ההרשמה"
+              style={{ background: "var(--flare-dim)", color: "var(--flare)", borderColor: "transparent", whiteSpace: "normal", height: "auto", minHeight: 48, padding: "6px 12px" }}>
+              <EyeOff size={16} style={{ flex: "none" }} /><span style={{ minWidth: 0 }}>סגורה להרשמה · <b style={{ textDecoration: "underline" }}>פתיחה</b></span>
+            </button>
           </div>
         )}
-        <RegistrationSwitches match={m} />
-        <div className="kpis">
-          <div className="kpi good"><b><Flip value={count(["attending"])} plain /></b><small>מאושרים</small></div>
-          <div className="kpi"><b style={{ color: "var(--gold)" }}><Flip value={count(["payment_pending"])} plain /></b><small>לתשלום</small></div>
-          <div className="kpi"><b style={{ color: "var(--ice)" }}><Flip value={count(["standby"])} plain /></b><small>המתנה</small></div>
+        <div className="small" id="draft-counts" style={{ lineHeight: 1.6 }}>
+          <b style={{ color: "var(--volt)" }}>{count(["attending"])}</b> מאושרים · <b style={{ color: "var(--gold)" }}>{count(["payment_pending"])}</b> לתשלום · <b style={{ color: "var(--ice)" }}>{count(["standby"])}</b> בהמתנה
         </div>
-        <button className="btn block" onClick={() => open("queue")}><ClipboardList size={18} /> ניהול רשימת הנרשמים</button>
         <SwipeCommit label="החליקו לבניית קבוצות אוטומטית" icon={<Shuffle size={24} />} disabled={!seats}
           onCommit={async () => { const r = await run(() => post(`/api/admin/matches/${m.id}/autobalance`), { ok: "הקבוצות נבנו ⚡" }); if (r) open("teams"); }} />
-        <small className="muted">המגרשים מתמלאים לפי הסדר. מי שלא נכנס למגרש מלא נשאר על הספסל — ואתם מחליטים.</small>
-        {!seats && <small className="muted">הקבוצות נבנות כשיש מגרש מלא של נרשמים ({capacityOf(m)})</small>}
+        {regClosed && seats > 0 && (
+          <div role="status" id="registration-closed">
+            <button className="btn block" onClick={openRegistration} aria-label="ההרשמה סגורה — שחקנים לא יכולים להירשם. פתיחת ההרשמה"
+              style={{ background: "var(--flare-dim)", color: "var(--flare)", borderColor: "transparent", whiteSpace: "normal", height: "auto", minHeight: 48, padding: "6px 12px" }}>
+              <EyeOff size={16} style={{ flex: "none" }} /><span style={{ minWidth: 0 }}>סגורה להרשמה · <b style={{ textDecoration: "underline" }}>פתיחה</b></span>
+            </button>
+          </div>
+        )}
+        <small className="muted">{seats ? `המגרשים מתמלאים לפי הסדר. מי שלא נכנס למגרש מלא נשאר על הספסל — ואתם מחליטים.${count(["payment_pending"]) ? " מי שעוד לא שילם לא מעכב." : ""}` : `הקבוצות נבנות כשיש מגרש מלא של נרשמים (${capacityOf(m)})`}</small>
+        <button className="btn block" onClick={() => open("queue")} style={{ whiteSpace: "normal" }}><ClipboardList size={18} style={{ flex: "none" }} /> ניהול רשימת הנרשמים</button>
       </div>
     ),
     teams_draft: (
@@ -178,16 +189,16 @@ function Stages({ bundle, open }) {
   return (
     <Reveal className="slab">
       {/* Wraps on narrow phones: the round's actions drop below the date instead of pushing the card sideways. */}
-      <div className="row" style={{ alignItems: "flex-end", marginBottom: 16, flexWrap: "wrap", rowGap: 8 }}>
-        <Flip value={String(dayNum(m.match_date)).padStart(2, "0")} size={64} />
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="kicker">{m.title} · {hhmm(m.starts_at)}</div>
+      <div className="row" style={{ alignItems: "flex-end", marginBottom: 6, flexWrap: "wrap", rowGap: 6 }}>
+        <Flip value={String(dayNum(m.match_date)).padStart(2, "0")} size={40} />
+        <div className="grow" style={{ minWidth: 0, flexBasis: "55%" }}>
+          <div className="kicker" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{m.title} · {hhmm(m.starts_at)}</div>
           <div className="title sm">{monthDay(m.match_date)}</div>
         </div>
         {!["finished", "stats_published"].includes(m.status) && (
-          <button className="btn ghost sm" onClick={() => open("postpone")}><CalendarClock size={16} /> דחייה</button>
+          <button className="btn ghost sm" onClick={() => open("postpone")} aria-label="דחייה"><CalendarClock size={16} /><span className="wide-only"> דחייה</span></button>
         )}
-        {!["draft", "finished", "stats_published"].includes(m.status) && <RegistrationChip match={m} />}
+        {!["finished", "stats_published"].includes(m.status) && <RegistrationChip match={m} />}
         <button className="btn ghost sm icon" onClick={() => open("edit")} aria-label="עריכת מחזור"><Pencil size={16} /></button>
       </div>
       <NextStep bundle={bundle} open={open} />
@@ -234,11 +245,10 @@ function stageGuide(bundle, admin) {
   const bench = seated.filter((r) => !assigned.has(r.player_id)).length;
   const usedTeams = bundle.pitches.filter((p) => p.teams.some((t) => t.players.length)).flatMap((p) => p.teams);
   const notFull = usedTeams.filter((t) => t.players.length < m.players_per_team).length;
-  const regOpen = m.members_can_register || m.one_timers_can_register;
   const b = [];
   let next;
   if (m.status === "draft") {
-    if (!regOpen) b.push({ tone: "flare", text: "ההרשמה סגורה — שחקנים לא יכולים להירשם", action: "registration", label: "פתיחה" });
+    // A closed registration is shown in the stage itself, with its button.
     if (!seated.length) b.push({ tone: "gold", text: `${registered}/${cap} נרשמים — עוד ${Math.max(0, cap - (registered % cap || 0))} למגרש מלא`, action: "queue", label: "לנרשמים" });
     next = seated.length ? `יש מגרש מלא — אפשר לבנות קבוצות${unpaid ? ` (${unpaid} שעוד לא שילמו לא מעכבים)` : ""}` : "פותחים הרשמה ומחכים למגרש מלא";
   } else if (m.status === "teams_draft") {
@@ -263,10 +273,14 @@ function NextStep({ bundle, open }) {
   const { admin } = useApp();
   const { next, blockers } = stageGuide(bundle, admin);
   const go = (action) => (action === "attention" ? (document.getElementById("action-center") || document.getElementById("action-center-routine"))?.scrollIntoView({ behavior: "smooth" })
-    : action === "registration" ? document.getElementById("reg-switches")?.scrollIntoView({ behavior: "smooth", block: "center" }) : open(action));
+    : action === "registration" ? openRegistration() : open(action));
+  // During registration the stage itself says it (counts + the swipe), so
+  // only blockers are listed — the main action stays on the first screen.
+  const quiet = bundle.match.status === "draft";
+  if (quiet && !blockers.length) return null;
   return (
     <div className="stack" id="next-step" style={{ gap: 6, marginBottom: 14 }}>
-      <div className="small"><b style={{ color: "var(--volt)" }}>הצעד הבא:</b> {next}</div>
+      {!quiet && <div className="small"><b style={{ color: "var(--volt)" }}>הצעד הבא:</b> {next}</div>}
       {blockers.map((x) => (
         <div key={x.text} className="row" style={{ gap: 8, flexWrap: "wrap", rowGap: 4 }}>
           <span className={`chip ${x.tone}`} style={{ height: "auto", whiteSpace: "normal", padding: "6px 10px" }}>{x.text}</span>
@@ -277,10 +291,18 @@ function NextStep({ bundle, open }) {
   );
 }
 
-// Registration open/closed, reachable at every stage (closing registration
-// after the teams are built used to mean going back a stage).
+// Registration open/closed, in the stage header at every stage until the
+// games are over (closing registration after the teams are built used to
+// mean going back a stage; during registration the switches pushed the main
+// action below the first screen — A1-05). Other buttons open the same sheet.
+const openRegistration = () => window.dispatchEvent(new Event("sq:registration"));
 function RegistrationChip({ match }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener("sq:registration", show);
+    return () => window.removeEventListener("sq:registration", show);
+  }, []);
   const on = match.members_can_register || match.one_timers_can_register;
   const label = match.members_can_register && match.one_timers_can_register ? "ההרשמה פתוחה" : match.members_can_register ? "ההרשמה פתוחה למנויים" : match.one_timers_can_register ? "ההרשמה פתוחה לחד־פעמיים" : "ההרשמה סגורה";
   return (
@@ -392,6 +414,7 @@ function attentionGroups(admin, bundle, money) {
       out.push({
         id: "reconfirmations", priority: overdue ? 1 : 2, tone: overdue ? "flare" : "gold", kind: "reconfirm", count: pending.length,
         title: overdue ? "אישורי הגעה למועד החדש — המועד עבר" : "אישורי הגעה למועד החדש — ממתינים",
+        names: pending.map((r) => r.player_name),
         confirmed: asked.filter((r) => r.reconfirm_state === "confirmed" && active(r)).length,
         declined: asked.filter((r) => r.reconfirm_state === "declined").length
       });
@@ -417,7 +440,8 @@ function attentionGroups(admin, bundle, money) {
     const noDeadline = (admin.subscriptions || []).filter((x) => x.status === "open" && !x.payment_deadline);
     if (noDeadline.length) out.push({ id: "sub-deadline", priority: 3, tone: "gold", kind: "sub", count: noDeadline.length, title: "חודש מנוי פתוח בלי מועד לתשלום" });
   }
-  return out.sort((a, b) => a.priority - b.priority);
+  const restricted = (g) => !money && ["cancels", "items", "pays"].includes(g.kind);
+  return out.sort((a, b) => Number(restricted(a)) - Number(restricted(b)) || a.priority - b.priority);
 }
 
 // Teams on a published lineup that are short — but not the teams of a pitch
@@ -470,6 +494,8 @@ function AttentionGroup({ g, bundle, open, goArea, money }) {
         <span className="chip gold"><Hourglass size={14} /> ממתינים {g.count}</span>
         <span className="chip flare"><UserX size={14} /> לא מגיעים {g.declined}</span>
       </div>
+      {/* Who hasn't answered, without opening the list (Batch 5 follow-up). */}
+      <div className="muted small" id="reconfirm-names" style={{ marginTop: 6 }}>עוד לא אישרו: {namesLine(g.names)}</div>
     </>);
   }
   if (g.kind === "bench") {
@@ -487,11 +513,26 @@ function AttentionGroup({ g, bundle, open, goArea, money }) {
   // People lists: shown in place when few; otherwise one line + the full list.
   const moneyKind = ["cancels", "items", "pays"].includes(g.kind);
   if (moneyKind && !money) {
-    return box(head(<span className="muted small">ממתין למנהל הראשי</span>));
+    // Not the assistant's to resolve: visibly different (no buttons, lock).
+    return (
+      <motion.div layout className="slab tight row" id={g.id} data-restricted="true" style={{ opacity: 0.8, borderStyle: "dashed", flexWrap: "wrap", rowGap: 4 }}>
+        <span className="chip" style={{ minWidth: 34, justifyContent: "center" }}>{g.count}</span>
+        <b className="grow" style={{ minWidth: 0, fontWeight: 600 }}>{g.title}</b>
+        <span className="muted small row" style={{ gap: 4 }}><Lock size={13} /> ממתין למנהל הראשי</span>
+      </motion.div>
+    );
   }
-  if (g.rows.length > INLINE_MAX || (g.kind === "pays" && g.rows.length > 2)) {
-    const target = g.kind === "pays" ? "payments" : g.kind === "joins" ? null : "reviews";
-    return box(head(<Btn className="sm" onClick={() => (target ? open(target) : goArea?.("players"))}>{g.kind === "pays" ? "לאישור" : "לטיפול"}</Btn>));
+  // Payments: the oldest two stay one tap away even when the list is long.
+  if (g.kind === "pays" && g.rows.length > INLINE_MAX) {
+    return list(<>
+      <div style={{ padding: "0 4px" }}>{head(<Btn className="sm" onClick={() => open("payments")}>כל התשלומים</Btn>)}</div>
+      <div className="stack" style={{ gap: 8 }}>{g.rows.slice(0, 2).map((p) => <PayCard key={p.id} p={p} />)}</div>
+      <button className="btn ghost sm block" onClick={() => open("payments")} id="payments-more">עוד {g.rows.length - 2} ממתינים לאישור</button>
+    </>);
+  }
+  if (g.rows.length > INLINE_MAX) {
+    const target = g.kind === "joins" ? null : "reviews";
+    return box(head(<Btn className="sm" onClick={() => (target ? open(target) : goArea?.("players"))}>לטיפול</Btn>));
   }
   return list(<>
     <div style={{ padding: "0 4px" }}>{head(null)}</div>
@@ -503,6 +544,8 @@ function AttentionGroup({ g, bundle, open, goArea, money }) {
     </div>
   </>);
 }
+
+const namesLine = (names, max = 4) => (names.length > max ? `${names.slice(0, max).join(", ")} ועוד ${names.length - max}` : names.join(", "));
 
 function JoinCard({ j }) {
   const { run } = useApp();

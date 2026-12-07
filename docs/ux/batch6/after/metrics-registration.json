@@ -1,0 +1,90 @@
+{
+  "reg-open-320": {
+    "fold": 482,
+    "window": 568,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 320,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-open-360": {
+    "fold": 694,
+    "window": 780,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 360,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-open-375": {
+    "fold": 581,
+    "window": 667,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 375,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-open-390": {
+    "fold": 758,
+    "window": 844,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 390,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-closed-320": {
+    "fold": 482,
+    "window": 568,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 320,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-closed-360": {
+    "fold": 694,
+    "window": 780,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 360,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-closed-375": {
+    "fold": 581,
+    "window": 667,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 375,
+    "statusVisible": true,
+    "onFirstScreen": true
+  },
+  "reg-closed-390": {
+    "fold": 758,
+    "window": 844,
+    "swipe": {
+      "top": 408,
+      "bottom": 476
+    },
+    "scrollW": 390,
+    "statusVisible": true,
+    "onFirstScreen": true
+  }
+}

@@ -285,6 +285,7 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
 .swipe {
   position: relative; height: 68px; border-radius: 999px; background: var(--bg-2); border: 1.5px solid var(--edge-2);
   overflow: hidden; touch-action: none; user-select: none;
+  min-width: 0; /* never wider than its column (it was clipped at 320 px) */
 }
 .swipe .fill { position: absolute; inset-block: 0; inset-inline-start: 0; background: linear-gradient(90deg, var(--volt-dim), var(--volt)); border-radius: 999px; pointer-events: none; }
 [dir="rtl"] .swipe .fill { background: linear-gradient(270deg, var(--volt-dim), var(--volt)); }
@@ -465,6 +466,12 @@ button.kpi { text-align: start; }
 @keyframes breathe { 50% { transform: scale(1.08); filter: drop-shadow(0 0 24px var(--volt-glow)); } }
 .hscroll { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 2px 16px; scroll-snap-type: x mandatory; }
 .hscroll > * { scroll-snap-align: start; flex: none; }
+/* The round switcher on the admin screen: one compact line of tiles, so the
+   round's own stage and main action get the first screen (A1-05). */
+.fixture-strip .kpi { padding: 6px 12px; border-radius: 16px; }
+.fixture-strip .kpi small { font-size: 11px; }
+.fixture-strip .kpi b { font-size: 28px; }
+@media (max-width: 340px) { .wide-only { display: none; } .swipe .label { font-size: 14px; padding-inline: 64px 40px; line-height: 1.2; } }
 .pager { display: flex; justify-content: center; gap: 8px; align-items: center; margin-top: 10px; }
 .quote { font-size: 13px; color: var(--mute); }
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--flare); box-shadow: 0 0 0 0 var(--flare); animation: live 1.4s infinite; display: inline-block; }

@@ -1,6 +1,6 @@
 // 02 · Admin builds and changes a fixture
 import { test, expect } from "@playwright/test";
-import { world, login, watchConsole, shot, finding, sheet, toast, adminApi, activeMatch } from "../helpers.js";
+import { world, login, watchConsole, shot, finding, sheet, toast, adminApi, activeMatch, registrationSwitches } from "../helpers.js";
 
 
 async function asAdmin(page) {
@@ -100,6 +100,7 @@ test("rain: reschedule date/time → offer to push a postponement notice", async
 test("registration switches: members, one-timers, public roster", async ({ page }) => {
   await asAdmin(page);
   const sw = (label) => page.getByRole("switch").filter({ hasText: label });
+  await registrationSwitches(page);
   await expect(sw("הרשמה למנויים")).toHaveAttribute("aria-checked", "false");
   await sw("הרשמה למנויים").click();
   await toast(page, "ההרשמה נפתחה");

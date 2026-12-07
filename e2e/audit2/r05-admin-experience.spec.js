@@ -171,8 +171,10 @@ test("'דורש טיפול': prioritized, actionable, resolves in place, at the 
 test("next step and blockers per stage; registration closed from any stage in two taps", async ({ page }) => {
   const m = await round("R05", "2028-12-31", { teams: 2, size: 2, open: false });
   await adminHome(page);
-  const guide = page.locator("#next-step");
-  state("Draft with closed registration says so, with 'פתיחה'", true, /ההרשמה סגורה/.test(await guide.innerText()) && (await guide.getByRole("button", { name: "פתיחה" }).count()) === 1);
+  // Since the Batch 5 follow-up the closed registration is said once, in the
+  // registration stage itself (not repeated in "הצעד הבא"), with its button.
+  const closed = page.locator(".stage.now #registration-closed");
+  state("Draft with closed registration says so, with 'פתיחה'", true, /סגורה/.test(await closed.innerText()) && (await closed.getByRole("button", { name: /ההרשמה סגורה.*פתיחת ההרשמה/ }).count()) === 1);
   await patchMatch(m.id, { members_can_register: true, one_timers_can_register: true });
   const ps = await oneTimers(W().ones.slice(0, 4), 0);
   for (const p of ps) await register(m, p);

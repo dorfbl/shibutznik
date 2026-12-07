@@ -287,6 +287,58 @@ Seen once in 4 full baseline runs. Hypotheses tested directly (temporary experim
 
 **Known limitations:** registration-stage main action still below the first screen (outstanding decision 4); the classic app shows assistants generic 403 messages for the new full-admin fields; push cannot be verified end-to-end here (no push keys in tests) — delayed pushes are verified through `pushed_at`. No new migration in Batch 5 (022 belongs to the Batch 4 follow-up).
 
+## Batch 5 follow-up (decisions of 2026-12-07, third round)
+
+**Decisions (approved):**
+- **D16 · Senior classification is the full admin's.** Assistants may still place players on pitches and teams and override the round's assignment, but can't change a player's permanent "שחקן מגרש בכיר" flag. Server: the player PATCH refuses a *changed* `is_senior_pitch` from an assistant (403, nothing saved; an unchanged value resent by the classic app is accepted). UI: assistants see the classification as text ("הסיווג נקבע ע״י המנהל הראשי").
+- **D17 · Activity log for assistants = matchday history only, filtered on the server.** Assistants get registrations, attendance, standby/queue changes, team building and assignments, postponements and reconfirmation, games, goals, results publishing. Not sent to assistants: payments and amounts, credits and balances, refunds/financial items, subscriptions, players/roles, settings, notifications, round deletion, logins. `?group=money|players|destructive` → 403 for assistants; amounts/deltas are stripped from every row they get. UI: filters "הכל / מחזורים" and one line explaining the scope.
+- **D18 · Registration controls in the round header (A1-05).** The registration chip ("ההרשמה פתוחה / סגורה") is in the header at every stage until the games are over, including registration; it opens the three switches (members, one-timers, roster visibility) with the same safeguards as before (each switch guarded with `expect`, push offer per audience). While registration is closed the stage shows one line "סגורה להרשמה · פתיחה" — first while nobody can play yet, right after the "build teams" swipe once a full pitch is registered. "הצעד הבא" no longer repeats the stage during registration (blockers only).
+- **Lost October credits:** see "Lost October credits" below — a correction is *proposed*, not applied.
+
+**Action centre review:**
+- Pending reconfirmations: the names of who hasn't answered are shown in place ("עוד לא אישרו: …") — following up no longer needs a tap to see who; the sheet is only for releasing / changing the deadline.
+- Payments: up to 3 are shown in place as before; with more, the **two oldest stay one tap away** and "עוד N ממתינים לאישור" opens the rest (was: one line only, 2 taps for every payment).
+- Assistants: items only a full admin can resolve (payments, cancellation reviews, money from deleted rounds) are listed last, dashed, with a lock and "ממתין למנהל הראשי", no buttons — visibly different from what the assistant can resolve.
+- Unchanged by design: urgent blockers first, routine after the stage card, nothing repeated between sections, resolved items vanish on refresh.
+
+**Scheduled notification deletion (A1-21):** the confirmation now offers the alternative directly — "השהיה במקום מחיקה" (pauses it), "השארה" (keeps it), "מחיקה" (deletes). Covered by `r05b` (all three paths, persisted state).
+
+**Layout fixes found while measuring:** at 320 px the registration stage's column was wider than the card (a non-wrapping button set its minimum width), clipping the swipe and the buttons on the left — fixed (the column can't exceed the card; the button wraps). The round switcher tiles are more compact; the postpone button is icon-only below 340 px (accessible name kept).
+
+**A1-05 measurements** (`e2e/audit2/u06-live-ux.spec.js`, a realistic round "מחזור 12", 6 registered; the first screen ends at the **top of the bottom navigation bar**, not the window edge; screenshots `docs/ux/batch6/{before,after}/reg-*.jpg`):
+
+| Phone | First screen (px) | "Build teams" swipe, before (open / closed) | After (open / closed) |
+|---|---|---|---|
+| 320×568 | 482 | 1177–1245 / 1352–1420 | **408–476 / 408–476** |
+| 360×780 | 694 | 1036–1104 / 1193–1261 | **408–476 / 408–476** |
+| 375×667 | 581 | 1036–1104 / 1175–1243 | **408–476 / 408–476** |
+| 390×844 | 758 | 998–1066 / 1137–1205 | **408–476 / 408–476** |
+
+The registration status is visible on the first screen at every width. Opening registration: before 2 taps (the switches on screen), now 3 (chip or "פתיחה", then the switches) — the price of moving the switches off the first screen; closing registration later stays 2 taps from any stage. **A1-05 is resolved** for the registration stage at all four widths (the "before" column was measured to the window edge; with the navigation bar it is worse).
+
+**Test adaptations (approved layout change — nothing weakened):** a01, a06 and baseline 02 open the registration switches through the chip / "פתיחה" button before using them (a01 counts that tap); r05's "closed registration" check looks at the stage (where it is now said once) instead of "הצעד הבא".
+
+### Migration 022 — verification on a copy of production (2026-12-07)
+
+Same procedure as 019–021: `pg_dump -Fc` (read-only transaction on production) restored into a temporary database from `template0`, 019 → 020 → 021 applied first (production is still at 018), then 022; the copy and the dump were deleted afterwards. Production was not touched.
+
+- **Existing data:** 20 notification rows; two nullable columns added, no row changed (0 with `push_after` / `pushed_at`); no constraints, so no conflicting records are possible.
+- **Time:** 0.7 + 0.2 ms (columns) + 1.7 ms (partial index) — metadata-only, no table rewrite.
+- **Repeat run:** no-op (`IF NOT EXISTS` notices). **Rollback:** down script removes both columns and the index; a second rollback is a no-op; **re-apply** restores them.
+- **Locks:** with another session holding a lock on `notification_log`, 022 waited 3.0 s, failed with "lock timeout" and left nothing behind; applied cleanly after release. Apply with `lock_timeout` in a quiet minute.
+- **Backup:** `pg_dump -Fc` immediately before (as in the header). Note: `notification_log` is owned by role `postgres` — apply as that owner or a superuser.
+
+### Lost October credits (investigation, read-only — nothing changed)
+
+Round "מחזור 3" (`a07baea3…`, dated 23.9.2026) never got past "teams_draft" (0 pitches/teams/games) and was deleted on 23.10.2026 with 2 registrations, before deletion restored credits (D10). The activity log shows two credit uses for it:
+
+| Player | Credit used | Consumed? | Compensated since? | Proposal |
+|---|---|---|---|---|
+| דור פייבל (admin) | 27.9.2026 05:30 | yes (balance 1 → 0) | **yes** — set back 0 → 1 by hand at 08:53 the same day | none |
+| שי סימקוביץ (admin) | 4.10.2026 06:00 | yes (2 → 1) | no restore or grant linked to it; an unrelated grant 22.10 (another round); a manual change 2 → 1 on 4.12 with no recorded reason | **+1 credit — your approval needed** (the 4.12 manual change may have been a deliberate reconciliation) |
+
+Prepared, **not applied**: `db/corrections/2026-12-credit-machzor3.sql` — one transaction, checks that the original `credit_used` record is still there and that the balance is still the reviewed value (1), adds the credit and writes an audit entry `credit_correction` with the reason and references; idempotent (a second run finds its own entry and changes nothing); aborts if the balance changed since review. Verified on a throwaway copy of production: applied once (1 → 2), second run "already applied", refused with a changed balance.
+
 ## Migrations 020 and 021 — verification on a copy of production
 
 Done on 2026-12-07 exactly like 019: `pg_dump -Fc` (read-only on production) restored into a temporary database created from `template0`, which was dropped afterwards together with the dump. Production was not touched.

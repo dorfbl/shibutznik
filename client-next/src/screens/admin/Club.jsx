@@ -430,7 +430,11 @@ function Notifications() {
                 <div className="li" key={s.id}>
                   <span className="grow"><b>{s.title}</b><small>{new Date(s.next_send_at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}{s.repeat_every_hours ? ` · כל ${s.repeat_every_hours} ש׳` : ""} · {s.audience_label}</small></span>
                   <Btn className="ghost xs icon" aria-label={s.active ? "השהיה" : "הפעלה"} onClick={() => run(() => patch(`/api/admin/notifications/schedule/${s.id}`, { active: !s.active }), { reload: false })}>{s.active ? <Pause size={13} /> : <Play size={13} />}</Btn>
-                  <Btn className="ghost xs icon" aria-label="מחיקה" onClick={async () => { if (await confirm({ title: "למחוק את ההתראה המתוזמנת?", text: `"${s.title}" לא תישלח${s.repeat_every_hours ? " — גם לא בפעמים הבאות" : ""}. אפשר במקום להשהות אותה.`, danger: true, swipe: false, confirmLabel: "מחיקה", cancelLabel: "השארה" })) run(() => del(`/api/admin/notifications/schedule/${s.id}`), { reload: false, ok: "ההתראה המתוזמנת נמחקה" }); }}><Trash2 size={13} /></Btn>
+                  <Btn className="ghost xs icon" aria-label="מחיקה" onClick={async () => {
+                    const answer = await confirm({ title: "למחוק את ההתראה המתוזמנת?", text: `"${s.title}" לא תישלח${s.repeat_every_hours ? " — גם לא בפעמים הבאות" : ""}. אפשר במקום להשהות אותה ולהפעיל שוב אחר כך.`, danger: true, swipe: false, confirmLabel: "מחיקה", cancelLabel: "השארה", altLabel: s.active ? "השהיה במקום מחיקה" : undefined });
+                    if (answer === "alt") run(() => patch(`/api/admin/notifications/schedule/${s.id}`, { active: false }), { reload: false, ok: "ההתראה הושהתה — לא תישלח עד שתפעילו אותה" });
+                    else if (answer) run(() => del(`/api/admin/notifications/schedule/${s.id}`), { reload: false, ok: "ההתראה המתוזמנת נמחקה" });
+                  }}><Trash2 size={13} /></Btn>
                 </div>
               ))}
             </div>
@@ -623,7 +627,10 @@ const ACTION = {
   admin_update_player: "עדכן/ה שחקן", admin_delete_player: "מחק/ה שחקן", admin_add_player_note: "הוסיף/ה הערה לשחקן",
   admin_send_notification: "שלח/ה התראה", scheduled_send_notification: "התראה מתוזמנת נשלחה", admin_schedule_notification: "תזמן/ה התראה",
   admin_cancel_scheduled_notification: "ביטל/ה התראה מתוזמנת", admin_add_registration_question: "הוסיף/ה שאלת הרשמה",
-  admin_update_registration_question: "עדכן/ה שאלת הרשמה", admin_delete_registration_question: "מחק/ה שאלת הרשמה", admin_update_settings: "עדכן/ה הגדרות"
+  admin_update_registration_question: "עדכן/ה שאלת הרשמה", admin_delete_registration_question: "מחק/ה שאלת הרשמה", admin_update_settings: "עדכן/ה הגדרות",
+  credit_correction: "תיקון זיכוי (ידני, מתועד)", set_penalty_winner: "קבע/ה מנצחת בפנדלים", admin_delete_game: "מחק/ה משחק",
+  goal_removed: "מחק/ה שער", goal_restored: "ביטל/ה מחיקת שער", goal_updated: "תיקן/ה כובש", game_ended: "סיים/ה משחק", game_reopened: "החזיר/ה משחק לתיעוד",
+  admin_publish_results: "פרסם/ה תוצאות", admin_reopen_results: "פתח/ה תוצאות שפורסמו לתיקון"
 };
 const STATUS_HE = { attending: "מאושר", payment_pending: "ממתין לתשלום", standby: "המתנה", cancelled: "ביטל", not_attending: "לא מגיע" };
 const LOG_FILTERS = [["", "הכל"], ["money", "כספים"], ["round", "מחזורים"], ["players", "שחקנים"], ["destructive", "מחיקות וביטולים"]];
@@ -631,7 +638,10 @@ const LOG_FILTERS = [["", "הכל"], ["money", "כספים"], ["round", "מחז�
 // The activity log (A1-22, A1-23): readable, who did what to whom, money and
 // destructive actions highlighted; logins hidden unless asked for.
 function Log() {
-  const { toast } = useApp();
+  const { toast, data } = useApp();
+  // Assistants get the matchday history only (filtered on the server too).
+  const full = data.user.role === "admin";
+  const filters = full ? LOG_FILTERS : LOG_FILTERS.filter(([id]) => ["", "round"].includes(id));
   const [group, setGroup] = useState("");
   const [logins, setLogins] = useState(false);
   const [rows, setRows] = useState(null);
@@ -649,9 +659,10 @@ function Log() {
     <Reveal className="slab" id="activity-log">
       <div className="kicker"><History size={13} /> פעילות אחרונה</div>
       <div className="hscroll" style={{ margin: "8px 0" }}>
-        {LOG_FILTERS.map(([id, label]) => <button key={id || "all"} className={`chip ${group === id ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setGroup(id)}>{label}</button>)}
-        <button className={`chip ${logins ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setLogins(!logins)}>{logins ? "כולל התחברויות" : "בלי התחברויות"}</button>
+        {filters.map(([id, label]) => <button key={id || "all"} className={`chip ${group === id ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setGroup(id)}>{label}</button>)}
+        {full && <button className={`chip ${logins ? "on" : ""}`} style={{ height: 36, padding: "0 14px" }} onClick={() => setLogins(!logins)}>{logins ? "כולל התחברויות" : "בלי התחברויות"}</button>}
       </div>
+      {!full && <p className="muted small" id="log-scope">היסטוריית יום המשחק: הרשמות, המתנה, קבוצות, דחיות ותוצאות. כספים, זיכויים, מנויים, תפקידים והגדרות — אצל המנהל הראשי.</p>}
       {rows === null ? <p className="muted center">טוען…</p> : (
         <div className="list">
           {rows.map((a) => (

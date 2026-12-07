@@ -1,6 +1,6 @@
 // A01 · First-time admin: from empty club to an open round — measured, not just executed.
 import { test, expect } from "@playwright/test";
-import { W, login, flow, finding, shot, state, adminState, sheet, toast, coverage } from "./h.js";
+import { W, login, flow, finding, shot, state, adminState, sheet, toast, coverage, registrationSwitches } from "./h.js";
 
 test("first-time admin: open the first round and open registration (taps, prompts, discoverability)", async ({ page }) => {
   await login(page, W().admin.phone);
@@ -15,10 +15,15 @@ test("first-time admin: open the first round and open registration (taps, prompt
   await f.type(s.getByLabel("מיקום"), "מגרש התיכון");
   await f.tap(s.getByRole("button", { name: "פתיחת המחזור" }));
   await expect(page.locator(".stage.now")).toContainText("הרשמה");
-  // Is registration open after creating the round?
+  // Is registration open after creating the round? (Since the Batch 5
+  // follow-up the switches open from the stage's "פתיחת ההרשמה" button /
+  // the registration chip — counted as a tap.)
+  const warned = await page.locator(".stage.now").getByText(/ההרשמה סגורה|סגורה/).count();
+  const openBtn = page.locator(".stage.now").getByRole("button", { name: "פתיחת ההרשמה" });
+  if (await openBtn.isVisible().catch(() => false)) await f.tap(openBtn, { sheet: true });
+  else await registrationSwitches(page);
   const startedClosed = (await page.getByRole("switch").filter({ hasText: "הרשמה למנויים" }).getAttribute("aria-checked")) === "false"
     && (await page.getByRole("switch").filter({ hasText: "הרשמה לחד־פעמיים" }).getAttribute("aria-checked")) === "false";
-  const warned = await page.locator(".stage.now").getByText(/ההרשמה סגורה|סגורה/).count();
   let prompts = 0;
   for (const label of ["הרשמה למנויים", "הרשמה לחד־פעמיים"]) {
     await f.tap(page.getByRole("switch").filter({ hasText: label }));

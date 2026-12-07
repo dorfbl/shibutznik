@@ -134,6 +134,17 @@ export async function unlabeledButtons(page) {
 // ─── Direct API (bulk set-up only; the flows under test go through the UI) ───
 const API = `http://127.0.0.1:${process.env.API_PORT || 3990}`;
 const tokens = new Map();
+// The registration switches live behind the registration chip in the round
+// header (Batch 5 follow-up, approved 2026-12-07): open them if needed.
+export async function registrationSwitches(page) {
+  const sw = page.getByRole("switch").filter({ hasText: "הרשמה למנויים" });
+  if (!(await sw.isVisible().catch(() => false))) {
+    await page.locator("#registration-chip").click();
+    await sw.waitFor();
+  }
+  return page.locator(".sheet", { has: sw });
+}
+
 export async function apiAs(phone) {
   if (!tokens.has(phone)) {
     const w = world();

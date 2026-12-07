@@ -1,0 +1,289 @@
+{
+  "reg-open-320": {
+    "fold": 568,
+    "swipe": {
+      "top": 1177,
+      "bottom": 1245
+    },
+    "scrollW": 320,
+    "statusVisible": false,
+    "onFirstScreen": false
+  },
+  "reg-open-360": {
+    "fold": 780,
+    "swipe": {
+      "top": 1036,
+      "bottom": 1104
+    },
+    "scrollW": 360,
+    "statusVisible": false,
+    "onFirstScreen": false
+  },
+  "reg-open-375": {
+    "fold": 667,
+    "swipe": {
+      "top": 1036,
+      "bottom": 1104
+    },
+    "scrollW": 375,
+    "statusVisible": false,
+    "onFirstScreen": false
+  },
+  "reg-open-390": {
+    "fold": 844,
+    "swipe": {
+      "top": 998,
+      "bottom": 1066
+    },
+    "scrollW": 390,
+    "statusVisible": false,
+    "onFirstScreen": false
+  },
+  "reg-closed-320": {
+    "fold": 568,
+    "swipe": {
+      "top": 1352,
+      "bottom": 1420
+    },
+    "scrollW": 320,
+    "statusVisible": true,
+    "onFirstScreen": false
+  },
+  "reg-closed-360": {
+    "fold": 780,
+    "swipe": {
+      "top": 1193,
+      "bottom": 1261
+    },
+    "scrollW": 360,
+    "statusVisible": true,
+    "onFirstScreen": false
+  },
+  "reg-closed-375": {
+    "fold": 667,
+    "swipe": {
+      "top": 1175,
+      "bottom": 1243
+    },
+    "scrollW": 375,
+    "statusVisible": true,
+    "onFirstScreen": false
+  },
+  "reg-closed-390": {
+    "fold": 844,
+    "swipe": {
+      "top": 1137,
+      "bottom": 1205
+    },
+    "scrollW": 390,
+    "statusVisible": true,
+    "onFirstScreen": false
+  },
+  "live-night-320": {
+    "vw": 320,
+    "scrollW": 385,
+    "fold": 568,
+    "overflowing": [
+      "div.row",
+      "button.btn",
+      "svg.lucide",
+      "path.",
+      "span.flip",
+      "span.cell",
+      "span.",
+      "div.stepper"
+    ],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-night-360": {
+    "vw": 360,
+    "scrollW": 385,
+    "fold": 780,
+    "overflowing": [
+      "div.row",
+      "button.btn",
+      "svg.lucide",
+      "path.",
+      "span.flip",
+      "span.cell",
+      "div.stepper",
+      "button."
+    ],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-night-375": {
+    "vw": 375,
+    "scrollW": 385,
+    "fold": 667,
+    "overflowing": [
+      "div.row",
+      "button.btn",
+      "div.stepper",
+      "button."
+    ],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-night-390": {
+    "vw": 390,
+    "scrollW": 390,
+    "fold": 844,
+    "overflowing": [],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-night-430": {
+    "vw": 430,
+    "scrollW": 430,
+    "fold": 932,
+    "overflowing": [],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 559,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-day-320": {
+    "vw": 320,
+    "scrollW": 385,
+    "fold": 568,
+    "overflowing": [
+      "div.row",
+      "button.btn",
+      "svg.lucide",
+      "path.",
+      "span.flip",
+      "span.cell",
+      "span.",
+      "div.stepper"
+    ],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  },
+  "live-day-390": {
+    "vw": 390,
+    "scrollW": 390,
+    "fold": 844,
+    "overflowing": [],
+    "clockInside": true,
+    "scoreInside": true,
+    "namesInside": true,
+    "goalButtonsInside": true,
+    "clockTop": 79,
+    "scoreTop": 471,
+    "goalPadTop": 579,
+    "smallButtons": [
+      "השתקה 46×32",
+      "− 38×38",
+      "+ 38×38",
+      "משחק חדש 115×32",
+      "לא 40×28",
+      "סגול לילך מנצנ 133×28",
+      "שחור 70×28",
+      "מחיקת שער 46×32",
+      "מחיקת שער 46×32",
+      "מחיקת משחק 127×32"
+    ]
+  }
+}

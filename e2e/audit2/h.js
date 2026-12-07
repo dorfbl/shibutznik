@@ -1,7 +1,7 @@
 // Audit-2 helpers: world, login, API, structured findings, workflow metrics, state checks.
 import fs from "node:fs";
 import { expect } from "@playwright/test";
-export { sheet, toast, tab, overflowAt, smallTargets, unlabeledButtons, watchConsole, settled } from "../helpers.js";
+export { sheet, toast, tab, overflowAt, smallTargets, unlabeledButtons, watchConsole, settled, registrationSwitches } from "../helpers.js";
 import { settled } from "../helpers.js";
 
 export const W = () => JSON.parse(fs.readFileSync(new URL("../.auth/world2.json", import.meta.url), "utf8"));

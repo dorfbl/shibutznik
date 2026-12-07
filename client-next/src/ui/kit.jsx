@@ -248,11 +248,15 @@ function ConfirmSheet({ state, close }) {
         {state?.text && <p className="muted" style={{ margin: 0, whiteSpace: "pre-line" }}>{state.text}</p>}
         {state?.input && <Field label={state.input} value={text} onChange={setText} />}
         {state?.swipe === false ? (
-          <div className="row">
-            <button className="btn ghost grow" onClick={() => close(false)}>{state?.cancelLabel || "ביטול"}</button>
-            <button className={`btn grow ${state?.danger ? "danger" : "primary"}`} onClick={() => close(state?.input ? text || true : true)}>
-              {state?.confirmLabel || "אישור"}
-            </button>
+          <div className="stack" style={{ gap: 8 }}>
+            {/* An optional safer alternative (e.g. pause instead of delete) resolves "alt". */}
+            {state?.altLabel && <button className="btn primary block" onClick={() => close("alt")}>{state.altLabel}</button>}
+            <div className="row">
+              <button className="btn ghost grow" onClick={() => close(false)}>{state?.cancelLabel || "ביטול"}</button>
+              <button className={`btn grow ${state?.danger ? "danger" : "primary"}`} onClick={() => close(state?.input ? text || true : true)}>
+                {state?.confirmLabel || "אישור"}
+              </button>
+            </div>
           </div>
         ) : (
           <>
