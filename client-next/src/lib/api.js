@@ -96,4 +96,4 @@ async function send(path, { method = "GET", body, form, signal } = {}) {
 
 export const post = (path, body) => api(path, { method: "POST", body: body ?? {} });
 export const patch = (path, body) => api(path, { method: "PATCH", body: body ?? {} });
-export const del = (path) => api(path, { method: "DELETE" });
+export const del = (path, body) => api(path, body === undefined ? { method: "DELETE" } : { method: "DELETE", body });

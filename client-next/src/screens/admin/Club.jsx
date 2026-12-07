@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { CloudRain, Copy, Crown, Plus, Send, Share2, Trash2, Clock, Pause, Play, ArrowUp, ArrowDown, Check, Link2, History } from "lucide-react";
 import { api, del, patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
-import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, Toggle, burst } from "../../ui/kit.jsx";
+import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, SwipeCommit, Toggle, burst } from "../../ui/kit.jsx";
 import { HE_DAYS_SHORT, ago, monthLabel, shekel, whatsApp } from "../../lib/format.js";
 import { PaymentLinkButton } from "./Admin.jsx";
 
@@ -33,6 +33,32 @@ function Subscription() {
   useEffect(() => { setDates(JSON.parse(storedDates)); setPrice(sub?.price_per_match || 39); }, [sub?.id, storedDates, sub?.price_per_match]);
   const next = nextMonth(admin.subscriptions);
   const anyPaid = sub?.signups?.some((s) => s.paid);
+  const [publishing, setPublishing] = useState(false);
+  // The publish summary is fetched as soon as a draft is on screen, so the
+  // confirmation opens complete (and refreshed again when it opens).
+  const [preview, setPreview] = useState(null);
+  const signupKey = (sub?.signups || []).map((s) => `${s.id}:${s.paid}`).join();
+  useEffect(() => {
+    setPreview(null);
+    if (sub?.status !== "draft") return;
+    api(`/api/admin/subscriptions/${sub.id}/publish-preview`).then(setPreview).catch(() => setPreview({ error: true }));
+  }, [sub?.id, sub?.status, signupKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Marking paid is one tap; un-marking explains what happens and needs a swipe (N-G02).
+  async function setPaid(s, paid) {
+    if (paid) return run(() => patch(`/api/admin/subscriptions/${sub.id}/signups/${s.id}`, { paid: true }), { reload: false, ok: "סומן כשולם · המנוי פעיל" });
+    const ok = await confirm({
+      kicker: "ביטול תשלום מנוי", title: `לבטל את התשלום של ${s.player_name}?`, danger: true, confirmLabel: "החליקו לביטול התשלום",
+      text: [
+        `התשלום על ${monthLabel(sub.year, sub.month)} יסומן כלא שולם. כסף לא מוחזר דרך האפליקציה.`,
+        s.credits_used ? `${s.credits_used} זיכויים שקוזזו יחזרו לחשבון שלו.` : null,
+        s.rain_credits ? `${s.rain_credits} זיכויי גשם שקיבל על החודש יילקחו בחזרה (רק מה שלא נוצל).` : null,
+        sub.transition_at ? "המועד לתשלום כבר עבר — אם אין לו חודש אחר ששולם, הוא יהפוך לחד־פעמי במחזורים הפתוחים." : "המועד לתשלום עוד לא עבר — המנוי שלו יחזור למה שהיה לפני הסימון.",
+        "הפעולה נרשמת ביומן."
+      ].filter(Boolean).join("\n")
+    });
+    if (ok) run(() => patch(`/api/admin/subscriptions/${sub.id}/signups/${s.id}`, { paid: false, reverse: true }), { reload: false, ok: "התשלום בוטל" });
+  }
 
   async function toggleDay(iso) {
     const has = dates.includes(iso);
@@ -47,6 +73,7 @@ function Subscription() {
   return (
     <div className="screen cols">
       <div className="stack lg">
+        <SubOverview subs={admin.subscriptions} selected={sub} next={next} />
         <div className="hscroll">
           <button className="kpi" style={{ minWidth: 110, borderStyle: "dashed", color: "var(--volt)" }}
             onClick={() => run(async () => { const s = await post("/api/admin/subscriptions", { year: next.y, month: next.m, pricePerMatch: price }); await loadAdmin({ subscriptionId: s.id }); }, { reload: false, reloadAdmin: false, ok: `נוצר מנוי ל${monthLabel(next.y, next.m)}` })}>
@@ -79,45 +106,187 @@ function Subscription() {
             </div>
             {sub.status === "draft" ? (
               <div className="stack">
-                <Btn className="primary block big-cta" onClick={async () => {
-                  if (!(await confirm({ title: `לפרסם את ${monthLabel(sub.year, sub.month)}?`, text: "השחקנים יוכלו להירשם. מנויים שלא שילמו על החודש הקודם יאבדו את המנוי.", confirmLabel: "החליקו לפרסום" }))) return;
-                  const r = await run(() => post(`/api/admin/subscriptions/${sub.id}/publish`), { reload: false, ok: "פורסם!" });
-                  if (r) burst();
-                }}>פרסום החודש</Btn>
+                <Btn className="primary block big-cta" onClick={() => setPublishing(true)}>פרסום החודש</Btn>
                 <Btn className="ghost block" onClick={async () => { if (await confirm({ title: "למחוק את הטיוטה?", danger: true, swipe: false, confirmLabel: "מחיקה" })) run(() => del(`/api/admin/subscriptions/${sub.id}`), { reload: false }); }}><Trash2 size={15} /> מחיקת טיוטה</Btn>
               </div>
             ) : (
-              <Btn className="ghost block" onClick={() => run(() => post(`/api/admin/subscriptions/${sub.id}/unpublish`), { reload: false, ok: "הוחזר לטיוטה" })}>החזרה לטיוטה</Btn>
+              <>
+                <DeadlineLine sub={sub} />
+                <Btn className="ghost block" onClick={() => run(() => post(`/api/admin/subscriptions/${sub.id}/unpublish`), { reload: false, ok: "הוחזר לטיוטה" })}>החזרה לטיוטה</Btn>
+              </>
             )}
           </Reveal>
         )}
       </div>
+      <PublishSheet sub={publishing ? sub : null} preview={preview} onClose={() => setPublishing(false)} />
       {sub && (
         <Reveal i={1} className="slab">
           <div className="slab-head">
             <div><div className="kicker">נרשמים למנוי</div><div className="title sm">{sub.signups.filter((s) => s.paid).length} שילמו מתוך {sub.signups.length}</div></div>
           </div>
+          {sub.counts && sub.status === "open" && (
+            <div className="row wrap" style={{ gap: 6, marginBottom: 10 }} id="sub-counts">
+              <span className="chip volt">שילמו {sub.counts.paid}</span>
+              <span className={`chip ${sub.counts.pending ? "gold" : ""}`}>ממתינים {sub.counts.pending}</span>
+              {sub.counts.overdue > 0 && <span className="chip flare">באיחור {sub.counts.overdue}</span>}
+              {sub.counts.not_signed > 0 && <span className="chip">מנויים שלא נרשמו {sub.counts.not_signed}</span>}
+              {sub.counts.lapsed > 0 && <span className="chip flare">עברו לחד־פעמי {sub.counts.lapsed}</span>}
+            </div>
+          )}
+          {sub.transition_summary && (
+            <div className="slab flat tight small" style={{ marginBottom: 10 }}>
+              <b>המועד לתשלום עבר ויושם ב־{new Date(sub.transition_at).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}</b>
+              <div className="muted">{sub.transition_summary.lapsed?.length ? `עברו לחד־פעמי: ${sub.transition_summary.lapsed.map((p) => p.name).join(", ")}. תשלום מאוחר מחזיר את המנוי מיד.` : "כל המנויים שילמו — אף אחד לא איבד מנוי."}</div>
+            </div>
+          )}
           <div className="list">
             {sub.signups.map((s) => (
               <div key={s.id} className="li" style={{ flexWrap: "wrap" }}>
                 <Avatar src={s.player_avatar_url} name={s.player_name} />
-                <span className="grow">
+                <span className="grow" style={{ minWidth: 0 }}>
                   <b>{s.player_name}</b>
                   <small>
-                    {s.paid ? `שולם ${shekel(Math.max(0, ((s.paid_days ?? sub.match_dates.length) - (s.credits_used || 0)) * sub.price_per_match))}` : `לתשלום ${shekel(s.amount_due)}${s.payment_link_sent_at ? " · קישור נשלח" : ""}`}
+                    {s.paid ? `שולם ${shekel(Math.max(0, ((s.paid_days ?? sub.match_dates.length) - (s.credits_used || 0)) * sub.price_per_match))}` : `לתשלום ${shekel(s.amount_due)}`}
                     {s.rain_credits > 0 ? ` · 🌧 ${s.rain_credits} זיכוי גשם` : ""}
                   </small>
                 </span>
-                <Toggle on={s.paid} onChange={(v) => run(() => patch(`/api/admin/subscriptions/${sub.id}/signups/${s.id}`, { paid: v }), { reload: false, ok: v ? "סומן כשולם · המנוי פעיל" : "בוטל סימון התשלום" })} label="" />
+                <span className={`chip ${STATE_TONE[s.payment_state]}`}>{STATE_LABEL[s.payment_state]}</span>
+                <Toggle on={s.paid} onChange={(v) => setPaid(s, v)} label="" />
                 {!s.paid && <PaymentLinkButton name={s.player_name} path={`/api/admin/subscriptions/${sub.id}/signups/${s.id}/payment-link`} />}
                 {!s.paid && <a className="btn ghost xs" href={whatsApp(s.player_phone, `היי ${s.player_name.split(" ")[0]}, המנוי ל${monthLabel(sub.year, sub.month)} מוכן. לתשלום: ${shekel(s.amount_due)} 🙏`)} target="_blank" rel="noreferrer">וואטסאפ</a>}
               </div>
             ))}
             {!sub.signups.length && <p className="muted center">עוד אין נרשמים</p>}
           </div>
+          {sub.members_not_signed?.length > 0 && (
+            <div className="stack" style={{ marginTop: 12 }} id="members-not-signed">
+              <div className="kicker">מנויים שעוד לא נרשמו לחודש</div>
+              <p className="muted small" style={{ margin: 0 }}>נשארים מנויים עד המועד לתשלום. אחריו — חד־פעמיים, אלא אם ישלמו.</p>
+              <div className="list">
+                {sub.members_not_signed.map((p) => (
+                  <div key={p.player_id} className="li" style={{ flexWrap: "wrap" }}>
+                    <Avatar src={p.player_avatar_url} name={p.player_name} />
+                    <span className="grow" style={{ minWidth: 0 }}><b>{p.player_name}</b><small>{p.role === "admin" ? "מנהל · " : p.role === "stats_admin" ? "עוזר מנהל · " : ""}לתשלום {shekel(p.amount_due)}</small></span>
+                    <span className={`chip ${STATE_TONE[p.payment_state]}`}>{STATE_LABEL[p.payment_state]}</span>
+                    <a className="btn ghost xs" href={whatsApp(p.player_phone, `היי ${p.player_name.split(" ")[0]}, המנוי ל${monthLabel(sub.year, sub.month)} פתוח באפליקציה — ${shekel(p.amount_due)}${sub.payment_deadline ? `, עד ${fmtDeadline(sub.payment_deadline)}` : ""} 🙏`)} target="_blank" rel="noreferrer">וואטסאפ</a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Reveal>
       )}
     </div>
+  );
+}
+
+// Which month is running, whether the next one is out, and what to do next.
+function SubOverview({ subs, selected, next }) {
+  const now = new Date();
+  const key = (s) => s.year * 12 + s.month;
+  const nowKey = now.getFullYear() * 12 + now.getMonth() + 1;
+  const open = (subs || []).filter((s) => s.status === "open");
+  const current = open.filter((s) => key(s) <= nowKey).sort((a, b) => key(b) - key(a))[0];
+  const upcoming = (subs || []).filter((s) => key(s) > nowKey).sort((a, b) => key(a) - key(b))[0];
+  const sel = selected && upcoming && selected.id === upcoming.id ? selected : null;
+  let action;
+  if (!upcoming) action = `ליצור את ${monthLabel(next.y, next.m)} ולפרסם אותו`;
+  else if (upcoming.status === "draft") action = `לפרסם את ${monthLabel(upcoming.year, upcoming.month)} ולקבוע מועד לתשלום`;
+  else if (upcoming.transition_at) action = "המועד עבר — מי ששילם באיחור: לסמן כשולם והמנוי יחזור";
+  else if (upcoming.payment_deadline && new Date(upcoming.payment_deadline) <= now) action = "המועד עבר — מעדכן מנויים…";
+  else action = sel?.counts ? `לעקוב אחרי תשלומים: ${sel.counts.pending} ממתינים${sel.counts.not_signed ? `, ${sel.counts.not_signed} מנויים לא נרשמו` : ""}` : "לעקוב אחרי התשלומים עד המועד";
+  return (
+    <Reveal className="slab tight stack" style={{ gap: 4 }} id="sub-overview">
+      <span className="small"><b>החודש הפעיל:</b> {current ? monthLabel(current.year, current.month) : "אין"}</span>
+      <span className="small"><b>החודש הבא:</b> {upcoming ? `${monthLabel(upcoming.year, upcoming.month)} · ${upcoming.status === "open" ? "פורסם" : "טיוטה"}${upcoming.payment_deadline ? ` · לשלם עד ${fmtDeadline(upcoming.payment_deadline)}` : ""}` : "עוד לא נוצר"}</span>
+      <span className="small" style={{ color: "var(--volt)" }}><b>הצעד הבא:</b> {action}</span>
+    </Reveal>
+  );
+}
+
+const STATE_LABEL = { paid: "שולם", pending: "ממתין", overdue: "באיחור" };
+const STATE_TONE = { paid: "volt", pending: "gold", overdue: "flare" };
+const fmtDeadline = (v) => new Date(v).toLocaleString("he-IL", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+const localInput = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+// Default deadline: two days before the month's first game, at noon.
+function defaultDeadline(sub) {
+  const first = [...(sub.match_dates || [])].sort()[0];
+  const d = first ? new Date(`${first}T12:00:00`) : new Date(Date.now() + 7 * 864e5);
+  if (first) d.setDate(d.getDate() - 2);
+  if (d.getTime() <= Date.now()) return localInput(new Date(Date.now() + 2 * 3600e3));
+  return localInput(d);
+}
+
+// The month's payment deadline after publishing, and moving it while it
+// hasn't been applied yet.
+function DeadlineLine({ sub }) {
+  const { run } = useApp();
+  const [value, setValue] = useState(null);
+  if (!sub.payment_deadline) return <div className="muted small">פורסם בלי מועד לתשלום (לפני העדכון) — אף אחד לא מאבד מנוי אוטומטית.</div>;
+  if (value !== null) {
+    return (
+      <div className="row wrap" style={{ gap: 8 }}>
+        <div className="grow"><Field label="מועד אחרון לתשלום" type="datetime-local" value={value} onChange={setValue} /></div>
+        <Btn className="primary sm" onClick={async () => { const r = await run(() => patch(`/api/admin/subscriptions/${sub.id}`, { paymentDeadline: new Date(value).toISOString() }), { reload: false, ok: "המועד עודכן" }); if (r) setValue(null); }}>שמירה</Btn>
+        <Btn className="ghost sm" onClick={() => setValue(null)}>ביטול</Btn>
+      </div>
+    );
+  }
+  return (
+    <div className="row between" id="sub-deadline" style={{ flexWrap: "wrap", rowGap: 6 }}>
+      <span className={sub.overdue ? "" : "muted"} style={{ minWidth: 0, ...(sub.overdue ? { color: "var(--flare)", fontWeight: 700 } : {}) }}>
+        {sub.transition_at ? `המועד לתשלום עבר (${fmtDeadline(sub.payment_deadline)}) ויושם` : sub.overdue ? `המועד עבר (${fmtDeadline(sub.payment_deadline)}) — מעדכן…` : `לשלם עד ${fmtDeadline(sub.payment_deadline)}`}
+      </span>
+      {!sub.transition_at && <button className="btn ghost xs" onClick={() => setValue(localInput(new Date(sub.payment_deadline)))}>שינוי</button>}
+    </div>
+  );
+}
+
+// D3: before publishing, the admin sees who is affected and what happens.
+function PublishSheet({ sub, preview: prefetched, onClose }) {
+  const { run } = useApp();
+  const [fresh, setFresh] = useState(null);
+  const [deadline, setDeadline] = useState("");
+  useEffect(() => {
+    setFresh(null);
+    if (!sub) return;
+    setDeadline(defaultDeadline(sub));
+    api(`/api/admin/subscriptions/${sub.id}/publish-preview`).then(setFresh).catch(() => {});
+  }, [sub?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const preview = fresh || prefetched;
+  const open = Boolean(sub);
+  const p = preview && !preview.error ? preview : null;
+  return (
+    <Sheet open={open} onClose={onClose} kicker="פרסום מנוי" title={sub ? `לפרסם את ${monthLabel(sub.year, sub.month)}?` : ""}>
+      {!p ? <div className="muted center">{preview?.error ? "לא הצלחנו לטעון את הסיכום" : "טוען…"}</div> : (
+        <div className="stack lg" id="publish-preview">
+          <div className="kpis">
+            <div className="kpi"><b>{shekel(p.total_price)}</b><small>{p.days} משחקים × {shekel(p.price_per_match)}</small></div>
+            <div className="kpi good"><b>{p.members.length}</b><small>מנויים היום</small></div>
+            <div className="kpi"><b style={{ color: "var(--volt)" }}>{p.already_paid}</b><small>כבר שילמו</small></div>
+          </div>
+          <Field label="מועד אחרון לתשלום" type="datetime-local" value={deadline} onChange={setDeadline} hint="עד המועד אף אחד לא מאבד מנוי. במועד — מי שלא שילם על החודש עובר לחד־פעמי" />
+          <div className="slab flat tight stack" style={{ gap: 6 }}>
+            <b>מה יקרה</b>
+            <span className="small">• הפרסום לא משנה אף מנוי. {p.members.length} המנויים הנוכחיים נשארים מנויים עד {deadline ? fmtDeadline(deadline) : "המועד"}.</span>
+            <span className="small">• {p.at_risk.length ? `${p.at_risk.length} מנויים יקבלו הודעה באפליקציה עם הסכום והמועד` : "כל המנויים כבר שילמו"}; כל מי שנרשם רואה מיד את קישור התשלום.</span>
+            <span className="small">• במועד: מי שלא שילם עובר לחד־פעמי (גם מנהלים — ההרשאות שלהם לא משתנות). תשלום מאוחר מחזיר את המנוי מיד.</span>
+          </div>
+          {p.at_risk.length > 0 && (
+            <div className="stack" style={{ gap: 6 }}>
+              <b>יאבדו מנוי אם לא ישלמו עד המועד ({p.at_risk.length})</b>
+              <div className="row wrap" style={{ gap: 6 }}>
+                {p.at_risk.map((m) => <span key={m.id} className="chip">{m.name}{m.role === "admin" ? " · מנהל" : m.role === "stats_admin" ? " · עוזר" : ""}</span>)}
+              </div>
+            </div>
+          )}
+          <SwipeCommit label="החליקו לפרסום" disabled={!deadline} onCommit={async () => {
+            const r = await run(() => post(`/api/admin/subscriptions/${sub.id}/publish`, { deadline: new Date(deadline).toISOString() }), { reload: false, ok: "פורסם! המנויים קיבלו הודעה" });
+            if (r) { burst(); onClose(); }
+          }} />
+        </div>
+      )}
+    </Sheet>
   );
 }
 
@@ -152,10 +321,12 @@ const TEMPLATES = [
   ["reg_all", "הרשמה לחד־פעמיים", "נפתחה הרשמה לכניסה חד פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד פעמית.", "one_timers"],
   ["squad", "הרכבים פורסמו", "ההרכבים פורסמו", "ההרכבים למחזור הקרוב פורסמו. כנסו לראות באיזה מגרש וקבוצה אתם.", "match"],
   ["roster", "רשימת נרשמים", "רשימת הנרשמים פורסמה", "רשימת הנרשמים למחזור הקרוב פורסמה. כנסו לראות מי מגיע.", "match"],
-  ["pay", "תזכורת תשלום", "תזכורת תשלום", "תזכורת ידידותית להשלים את התשלום למחזור הקרוב 🙏", "one_timers"],
+  ["pay", "תזכורת תשלום", "תזכורת תשלום", "תזכורת ידידותית להשלים את התשלום למחזור הקרוב 🙏", "unpaid_round"],
+  ["pay_sub", "תזכורת מנוי", "תזכורת: תשלום המנוי", "המנוי לחודש הבא מחכה לתשלום באפליקציה 🙏", "unpaid_subscription"],
   ["free", "הודעה חופשית", "", "", "all"]
 ];
-const AUDIENCES = [["all", "כולם"], ["members", "מנויים"], ["one_timers", "חד־פעמיים"], ["match", "רשומים למחזור"], ["custom", "בחירה"]];
+// Payment reminders go only to people who still owe — resolved when sent.
+const AUDIENCES = [["all", "כולם"], ["members", "מנויים"], ["one_timers", "חד־פעמיים"], ["match", "רשומים למחזור"], ["unpaid_round", "לא שילמו על המחזור"], ["unpaid_subscription", "לא שילמו מנוי"], ["custom", "בחירה"]];
 
 function Notifications() {
   const { admin, data, run } = useApp();

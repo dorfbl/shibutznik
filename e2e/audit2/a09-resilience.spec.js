@@ -50,7 +50,7 @@ test("slow network: double tap on 'פתיחת המחזור' creates one round", 
   const dup = fx.filter((f) => f.title === "כפול?");
   state("A09 triple-tap on slow network → one round", 1, dup.length);
   const a = await apiAs(W().admin.phone);
-  for (const f of dup) await a("DELETE", `/api/admin/matches/${f.id}`);
+  for (const f of dup) await a("DELETE", `/api/admin/matches/${f.id}`, { confirm: true });
   await page.unroute("**/api/admin/matches");
 });
 

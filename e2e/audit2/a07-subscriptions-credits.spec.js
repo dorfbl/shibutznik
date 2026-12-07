@@ -36,7 +36,10 @@ test("January: create, publish; a member signs up from home; admin approves the 
   await shot(pp, "a07-member-signed");
   const showsHowToPay = /https?:|לתשלום|קישור|ביט|פייבוקס/.test(cardText) && /₪/.test(cardText);
   state("A07 after signing up the member sees amount + how to pay", "amount and a way to pay", showsHowToPay ? "yes" : cardText.replace(/\s+/g, " ").slice(0, 90), showsHowToPay);
-  if (!/https?:/.test(cardText)) finding({
+  // The link is a button whose address is in its href (visible text never
+  // contains a URL) — look for the link itself. (Used to test the card's text.)
+  const payLink = await card.locator("a[href^='https://']").count();
+  if (!payLink) finding({
     id: "N-G01", area: "Subscription · payment", severity: "medium", persona: "monthly member",
     title: "After joining the monthly subscription there's no way to pay from the app",
     steps: ["Admin publishes the month", "Member swipes 'הצטרפות למנוי'"],
@@ -75,8 +78,10 @@ test("revoking a payment approval by mistake — is membership revoked too?", as
     impact: "Money state of a member changes by accident with no trace for the player.",
     fix: "Confirm on un-pay; log it in the activity log with the amount."
   });
-  // put it back
-  await row.getByRole("switch").click();
+  // put it back — with the confirmation (N-G02 fix) nothing changed yet, so
+  // just dismiss it; without one, flip the switch back as before.
+  if (asked) await page.keyboard.press("Escape");
+  else await row.getByRole("switch").click();
   await page.waitForTimeout(800);
 });
 
@@ -114,7 +119,10 @@ test("rollover to February: non-payers lose membership; the admin is warned befo
   const after = (await adminState()).players.filter((p) => p.is_monthly_member).map((p) => p.id);
   const lost = before.filter((id) => !after.includes(id));
   state("A07 February publish keeps January payers as members", "member[2] kept", after.includes(W().members[2].id) ? "kept" : "lost", after.includes(W().members[2].id));
-  state("A07 February publish resets members who didn't pay January", ">0 reset", `${lost.length} reset`, lost.length > 0);
+  // D3 (approved 2026-12-06): publishing no longer resets anyone — members keep
+  // membership until the month's payment deadline; the change-over at the
+  // deadline is covered in r04. (This check used to expect ">0 reset".)
+  state("A07 February publish keeps every member until the payment deadline (D3)", "0 reset", `${lost.length} reset`, lost.length === 0);
   if (!names) finding({
     id: "N-G03", area: "Subscription · rollover", severity: "high", persona: "experienced admin",
     title: "Publishing a new month silently downgrades every unpaid member",
@@ -154,6 +162,6 @@ test("one credit cannot pay for two rounds registered at the same moment", async
     impact: "Free games; credit balance goes wrong.", fix: "Decrement credits with `UPDATE … SET credits = credits - 1 WHERE credits > 0 RETURNING` inside the registration transaction."
   });
   // tidy: delete the helper rounds so the next specs see round 2 as active
-  await a("DELETE", `/api/admin/matches/${r3.id}`);
-  await a("DELETE", `/api/admin/matches/${r4.id}`);
+  await a("DELETE", `/api/admin/matches/${r3.id}`, { confirm: true });
+  await a("DELETE", `/api/admin/matches/${r4.id}`, { confirm: true });
 });

@@ -10,7 +10,8 @@ import { PaymentLinkButton } from "./Admin.jsx";
 const TONE = { attending: "volt", payment_pending: "gold", standby: "ice", cancelled: "flare", not_attending: "" };
 
 export function QueueSheet({ open, onClose }) {
-  const { admin, run, confirm } = useApp();
+  const { admin, run, confirm, data } = useApp();
+  const money = data.user.role === "admin";
   const bundle = admin?.activeMatch;
   const [view, setView] = useState("in");
   const [selected, setSelected] = useState(null);
@@ -72,7 +73,7 @@ export function QueueSheet({ open, onClose }) {
                 </motion.button>
                 {open && (
                   <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} className="row wrap" style={{ padding: "8px 4px 14px", gap: 8 }}>
-                    {r.status === "payment_pending" && <Btn className="primary sm" onClick={() => run(() => patch(`/api/admin/registrations/${r.id}`, { payment_confirmed: true }), { ok: "שולם ✓", reload: false })}><Check size={15} /> שולם</Btn>}
+                    {money && r.status === "payment_pending" && <Btn className="primary sm" onClick={() => run(() => patch(`/api/admin/registrations/${r.id}`, { payment_confirmed: true }), { ok: "שולם ✓", reload: false })}><Check size={15} /> שולם</Btn>}
                     {r.status === "payment_pending" && <PaymentLinkButton registrationId={r.id} name={r.player_name} />}
                     {view !== "out" && <Btn className="sm icon" aria-label="למעלה" onClick={() => move(r, -1)}><ArrowUp size={16} /></Btn>}
                     {view !== "out" && <Btn className="sm icon" aria-label="למטה" onClick={() => move(r, 1)}><ArrowDown size={16} /></Btn>}
@@ -82,7 +83,9 @@ export function QueueSheet({ open, onClose }) {
                     {view !== "out" && (
                       <Btn className="danger sm" onClick={async () => {
                         const reason = await confirm({ title: `להוציא את ${r.player_name}?`, input: "סיבה", danger: true, swipe: false, confirmLabel: "הוצאה" });
-                        if (reason !== false) run(() => patch(`/api/admin/registrations/${r.id}`, { status: "cancelled", cancellation_reason: typeof reason === "string" && reason ? reason : "הוסר ע״י המנהל", cancellation_review: "הוסר ע״י המנהל" }), { ok: "הוסר", reload: false });
+                        // A full admin's removal also closes the review; an assistant's
+                        // goes to the full admin, who decides about any money (D1).
+                        if (reason !== false) run(() => patch(`/api/admin/registrations/${r.id}`, { status: "cancelled", cancellation_reason: typeof reason === "string" && reason ? reason : "הוסר ע״י המנהל", ...(money ? { cancellation_review: "הוסר ע״י המנהל" } : {}) }), { ok: "הוסר", reload: false });
                       }}><UserMinus size={15} /> הוצאה</Btn>
                     )}
                     {view === "out" && <Btn className="sm" onClick={() => run(() => post(`/api/admin/matches/${m}/registrations`, { playerId: r.player_id, status: "attending" }), { ok: "הוחזר לרשימה", reload: false })}><UserPlus size={15} /> החזרה</Btn>}

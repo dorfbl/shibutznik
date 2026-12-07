@@ -182,17 +182,40 @@ function MyTeam({ bundle, user, goTab }) {
 }
 
 /* ─── Payment waiting ─── */
+// Every open payment request, with what it's for, how much, and by when —
+// one card, a direct link per request (N-G01). Round and subscription
+// payments are separate lines so nobody confuses them.
 function PaymentCard({ payment }) {
+  const lines = [
+    payment.match && {
+      key: "match", label: "תשלום על המחזור", what: `${payment.match.title} · ${shortDate(payment.match.date)}`,
+      amount: payment.match.amount, url: payment.match.url, cta: "לתשלום על המחזור"
+    },
+    payment.subscription && {
+      key: "sub", label: "תשלום המנוי", what: `${monthLabel(payment.subscription.year, payment.subscription.month)} · ${payment.subscription.days} משחקים`,
+      amount: payment.subscription.amount, url: payment.subscription.url, cta: "לתשלום המנוי",
+      deadline: payment.subscription.deadline, overdue: payment.subscription.overdue
+    }
+  ].filter(Boolean);
   return (
     <Reveal className="slab" style={{ background: "linear-gradient(135deg, var(--gold-dim), var(--slab))", borderColor: "color-mix(in srgb, var(--gold) 40%, transparent)" }} id="home-payment">
       <div className="row">
         <motion.span animate={{ rotate: [0, -12, 12, 0] }} transition={{ repeat: Infinity, repeatDelay: 2, duration: 0.6 }}
           className="round-btn" style={{ background: "var(--gold)", color: "#1a1200", border: 0 }}><CreditCard size={20} /></motion.span>
-        <div className="grow"><div className="kicker" style={{ color: "var(--gold)" }}>תשלום ממתין</div><b>נשאר רק לשלם כדי לסגור את המקום</b></div>
+        <div className="grow"><div className="kicker" style={{ color: "var(--gold)" }}>תשלום ממתין</div><b>{lines.length > 1 ? "יש לך שני תשלומים פתוחים" : lines[0]?.key === "sub" ? "נשאר לשלם על המנוי" : "נשאר רק לשלם כדי לסגור את המקום"}</b></div>
       </div>
-      <div className="row wrap" style={{ marginTop: 14 }}>
-        {payment.matchUrl && <a className="btn primary grow" href={payment.matchUrl} target="_blank" rel="noreferrer">תשלום על המחזור <ExternalLink size={16} /></a>}
-        {payment.subscriptionUrl && <a className="btn primary grow" href={payment.subscriptionUrl} target="_blank" rel="noreferrer">תשלום המנוי <ExternalLink size={16} /></a>}
+      <div className="stack" style={{ marginTop: 12, gap: 10 }}>
+        {lines.map((l) => (
+          <div key={l.key} className="stack" style={{ gap: 6 }} data-payment={l.key}>
+            <div className="row between">
+              <span><b>{l.label}</b><div className="muted small">{l.what}{l.deadline ? ` · ${l.overdue ? "המועד עבר" : `עד ${new Date(l.deadline).toLocaleString("he-IL", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}`}` : ""}</div></span>
+              <b className="num" style={{ fontSize: 26 }}>{shekel(l.amount)}</b>
+            </div>
+            {l.url
+              ? <a className="btn primary block" href={l.url} target="_blank" rel="noreferrer">{l.cta} <ExternalLink size={16} /></a>
+              : <span className="muted small">המנהל ישלח פרטי תשלום.</span>}
+          </div>
+        ))}
       </div>
       <p className="muted small" style={{ margin: "10px 0 0" }}>אחרי התשלום המנהל מאשר והסטטוס מתעדכן כאן.</p>
     </Reveal>
@@ -201,7 +224,8 @@ function PaymentCard({ payment }) {
 
 /* ─── Monthly subscription ─── */
 function SubscriptionCard({ sub, user }) {
-  const { run, confirm } = useApp();
+  const { run, confirm, data } = useApp();
+  const payUrl = data.payment?.subscription?.url || "";
   const mine = sub.mySignup;
   const credits = Number(user.credits || 0);
   const due = Math.max(sub.total_price - credits * sub.price_per_match, 0);
@@ -229,10 +253,24 @@ function SubscriptionCard({ sub, user }) {
         })}
       </div>
       {credits > 0 && !mine?.paid && <div className="chip gold" style={{ marginBottom: 12 }}><Sparkles size={14} /> {credits} זיכויים מקוזזים מהסכום</div>}
-      {!mine && <SwipeCommit label="החליקו להצטרפות למנוי" icon={<Crown size={24} />} onCommit={() => run(() => post(`/api/subscriptions/${sub.id}/signup`), { ok: "נרשמת למנוי! המנהל ישלח קישור לתשלום" })} />}
+      {/* This month's membership vs next month's payment — two different things (D3). */}
+      {!mine?.paid && (
+        <div className="stack" style={{ gap: 4, marginBottom: 12 }} id="sub-status">
+          {user.is_monthly_member && <span className="small"><Crown size={13} /> המנוי הנוכחי שלך פעיל{sub.payment_deadline && !sub.transition_at ? ` עד ${deadlineText(sub.payment_deadline)}` : ""}</span>}
+          {sub.payment_deadline && !sub.transition_at && (
+            <span className={`small ${sub.overdue ? "" : "muted"}`} style={sub.overdue ? { color: "var(--flare)", fontWeight: 700 } : undefined}>
+              {sub.overdue ? "המועד לתשלום עבר" : `לשלם עד ${deadlineText(sub.payment_deadline)}${user.is_monthly_member ? " כדי להישאר מנוי" : ""}`}
+            </span>
+          )}
+          {sub.transition_at && !user.is_monthly_member && <span className="small muted">המועד עבר — כרגע נרשמים כחד־פעמי. תשלום על החודש מחזיר את המנוי מיד.</span>}
+        </div>
+      )}
+      {!mine && <SwipeCommit label="החליקו להצטרפות למנוי" icon={<Crown size={24} />} onCommit={() => run(() => post(`/api/subscriptions/${sub.id}/signup`), { ok: "נרשמת למנוי! קישור התשלום מופיע למעלה" })} />}
+      {/* The way to pay is right here, not only in the payment card above (N-G01). */}
+      {mine && !mine.paid && payUrl && <a className="btn primary block" style={{ marginBottom: 10 }} href={payUrl} target="_blank" rel="noreferrer">לתשלום המנוי · {shekel(due)} <ExternalLink size={16} /></a>}
       {mine && !mine.paid && (
         <div className="row between">
-          <span className="chip gold">ממתין לתשלום</span>
+          <span className={`chip ${sub.overdue ? "flare" : "gold"}`}>{sub.overdue ? "באיחור — ממתין לתשלום" : "ממתין לתשלום"}</span>
           <button className="btn ghost sm" onClick={async () => {
             if (await confirm({ title: "לבטל את ההרשמה למנוי?", danger: true, swipe: false, confirmLabel: "ביטול הרשמה" })) {
               run(() => post(`/api/subscriptions/${sub.id}/cancel-signup`), { ok: "ההרשמה למנוי בוטלה" });
@@ -244,6 +282,8 @@ function SubscriptionCard({ sub, user }) {
     </Reveal>
   );
 }
+
+const deadlineText = (v) => new Date(v).toLocaleString("he-IL", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /* ─── Career numbers ─── */
 function Career({ user }) {

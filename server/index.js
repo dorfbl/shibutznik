@@ -294,6 +294,39 @@ async function resolveNotificationAudience(orgId, audienceType, params = {}) {
     );
     return rows;
   }
+  // Payment reminders reach only players whose payment is still open,
+  // resolved at send time — so a scheduled or repeating reminder never
+  // reaches someone who has paid, left the round, or whose round is over.
+  if (audienceType === "unpaid_round") {
+    const matchId = params.matchId || (await getActiveMatch(orgId))?.id;
+    if (!matchId) return [];
+    const { rows } = await query(
+      `SELECT p.id, p.full_name, p.avatar_url
+       FROM registrations r JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
+       WHERE r.match_id = $1 AND r.org_id = $2 AND r.status = 'payment_pending' AND NOT r.payment_confirmed
+         AND NOT p.is_monthly_member AND m.status NOT IN ('finished', 'stats_published')
+       ORDER BY p.full_name`,
+      [matchId, orgId]
+    );
+    return rows;
+  }
+  if (audienceType === "unpaid_subscription") {
+    const { rows: subs } = await query(
+      "SELECT * FROM monthly_subscriptions WHERE org_id = $1 AND status = 'open' ORDER BY year DESC, month DESC LIMIT 1",
+      [orgId]
+    );
+    const sub = subs[0];
+    if (!sub) return [];
+    const { rows } = await query(
+      `SELECT p.id, p.full_name, p.avatar_url FROM players p
+       WHERE p.org_id = $1 AND p.status = 'active'
+         AND (EXISTS (SELECT 1 FROM subscription_signups s WHERE s.subscription_id = $2 AND s.player_id = p.id AND NOT s.paid)
+              OR (p.is_monthly_member AND $3::boolean AND NOT EXISTS (SELECT 1 FROM subscription_signups s WHERE s.subscription_id = $2 AND s.player_id = p.id)))
+       ORDER BY p.full_name`,
+      [orgId, sub.id, !sub.transition_at]
+    );
+    return rows;
+  }
   if (audienceType === "custom") {
     const ids = Array.isArray(params.playerIds) ? params.playerIds : [];
     if (!ids.length) return [];
@@ -683,6 +716,9 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
       price_per_match: sub.price_per_match,
       match_dates: sub.match_dates,
       total_price: subscriptionTotal(sub),
+      payment_deadline: sub.payment_deadline,
+      transition_at: sub.transition_at,
+      overdue: Boolean(sub.payment_deadline && new Date(sub.payment_deadline).getTime() <= Date.now()),
       mySignup: mySignupRows[0] || null
     };
   }
@@ -703,7 +739,9 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
   const settingsMap = Object.fromEntries(settings.rows.map((row) => [row.key, row.value]));
   const paymentLink = settingsMap[PAYMENT_LINK_KEY];
   delete settingsMap[PAYMENT_LINK_KEY];
-  const subscriptionDue = Boolean(subscription?.mySignup?.payment_link_sent_at && !subscription.mySignup.paid);
+  // Signing up for the month IS the payment request (N-G01): the amount and
+  // the matching link show at once, no separate "send link" step.
+  const subscriptionDue = Boolean(subscription?.mySignup && !subscription.mySignup.paid);
   const myRegistration = bundle?.registrations?.find((row) => row.player_id === user.id);
   const roundOver = ["finished", "stats_published"].includes(bundle?.match?.status);
   const matchDue = Boolean(
@@ -716,12 +754,25 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
   const subscriptionUrl = subscriptionDue
     ? paymentLink?.[subscriptionLinkKey(subscriptionBillableDays(openSubscription.rows[0], user.credits))] || ""
     : "";
-  const payment = matchUrl || subscriptionUrl
+  // What each open request is for, so the player knows what they're paying:
+  // amount, round or month, deadline. Shown even when the club hasn't set a
+  // link (the player then knows the amount and that the admin will collect).
+  const billableDays = subscriptionDue ? subscriptionBillableDays(openSubscription.rows[0], user.credits) : 0;
+  const payment = matchDue || subscriptionDue
     ? {
         matchUrl,
         subscriptionUrl,
-        forSubscription: Boolean(subscriptionUrl),
-        forMatch: Boolean(matchUrl)
+        forSubscription: subscriptionDue,
+        forMatch: matchDue,
+        match: matchDue ? {
+          matchId: bundle.match.id, title: bundle.match.title, date: bundle.match.match_date,
+          amount: Number(bundle.match.one_time_price || 0), url: matchUrl
+        } : null,
+        subscription: subscriptionDue ? {
+          subscriptionId: subscription.id, year: subscription.year, month: subscription.month,
+          amount: billableDays * subscription.price_per_match, days: subscription.match_dates.length,
+          deadline: subscription.payment_deadline, overdue: subscription.overdue, url: subscriptionUrl
+        } : null
       }
     : null;
   res.json({
@@ -933,7 +984,7 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
     // every fixture — the dashboard count alone gave no way to act on them.
     query(
       `SELECT r.id, r.match_id, r.player_id, r.cancellation_reason, r.requested_at,
-              r.payment_confirmed, r.paid_with_credit, r.reconfirm_state,
+              r.payment_confirmed, r.paid_with_credit, r.reconfirm_state, r.payment_link_sent_at,
               p.full_name AS player_name, p.avatar_url AS player_avatar_url,
               p.is_monthly_member, p.credits AS player_credits,
               m.title AS match_title, m.match_date, m.one_time_price, m.status AS match_status
@@ -966,7 +1017,8 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
     // Light list for the history row — full detail (signups, computed
     // totals) only for the one selected below, via subscriptionWithSignups.
     query(
-      `SELECT id, year, month, status, price_per_match, jsonb_array_length(match_dates) AS day_count, published_at
+      `SELECT id, year, month, status, price_per_match, jsonb_array_length(match_dates) AS day_count, published_at,
+              payment_deadline, transition_at
        FROM monthly_subscriptions WHERE org_id = $1 ORDER BY year DESC, month DESC LIMIT 12`,
       [orgId]
     ),
@@ -1018,7 +1070,12 @@ app.get("/api/admin", asyncRoute(async (_req, res) => {
     || subscriptions.rows[0]?.id
     || null;
 
+  const { rows: financialItems } = await query(
+    "SELECT * FROM financial_items WHERE org_id = $1 AND resolved_at IS NULL ORDER BY created_at DESC",
+    [orgId]
+  );
   res.json({
+    financialItems,
     organization: { id: orgId, name: _req.user.org_name, slug: _req.user.org_slug, join_code: orgRow.rows[0]?.join_code },
     pendingJoinRequests: pendingJoinRequests.rows,
     pendingCancellations: pendingCancellations.rows,
@@ -1092,15 +1149,41 @@ async function subscriptionWithSignups(subscriptionId, orgId) {
      ORDER BY s.requested_at ASC`,
     [subscriptionId]
   );
+  // Paid / pending / overdue (D3): overdue once the payment deadline passed.
+  const overdue = Boolean(subscription.payment_deadline && new Date(subscription.payment_deadline).getTime() <= Date.now());
+  const state = (paid) => (paid ? "paid" : overdue ? "overdue" : "pending");
+  // Current members who haven't even signed up for a published month —
+  // they keep membership until the deadline, then lose it unless they pay.
+  const { rows: notSigned } = subscription.status === "open" && !subscription.transition_at ? await query(
+    `SELECT p.id AS player_id, p.full_name AS player_name, p.avatar_url AS player_avatar_url, p.phone AS player_phone, p.role, p.credits
+     FROM players p
+     WHERE p.org_id = $1 AND p.is_monthly_member AND p.status = 'active'
+       AND NOT EXISTS (SELECT 1 FROM subscription_signups s WHERE s.subscription_id = $2 AND s.player_id = p.id)
+       AND NOT EXISTS (SELECT 1 FROM subscription_signups s JOIN monthly_subscriptions m ON m.id = s.subscription_id
+                       WHERE s.player_id = p.id AND s.paid AND m.status = 'open' AND (m.year, m.month) > ($3, $4))
+     ORDER BY p.full_name`,
+    [orgId, subscriptionId, subscription.year, subscription.month]
+  ) : { rows: [] };
+  const signupRows = signups.map((row) => ({
+    ...row,
+    payment_state: state(row.paid),
+    amount_due: Math.max(total - row.credits * subscription.price_per_match, 0)
+  }));
   return {
     ...subscription,
     total_price: total,
+    overdue,
     // players.credits counts free MATCHES (see db/schema.sql), not shekels —
     // each credit knocks one price_per_match off what's owed, not ₪1.
-    signups: signups.map((row) => ({
-      ...row,
-      amount_due: Math.max(total - row.credits * subscription.price_per_match, 0)
-    }))
+    signups: signupRows,
+    members_not_signed: notSigned.map((row) => ({ ...row, payment_state: overdue ? "overdue" : "pending", amount_due: Math.max(total - row.credits * subscription.price_per_match, 0) })),
+    counts: {
+      paid: signupRows.filter((r) => r.paid).length,
+      pending: signupRows.filter((r) => !r.paid && !overdue).length + (overdue ? 0 : notSigned.length),
+      overdue: overdue ? signupRows.filter((r) => !r.paid).length + notSigned.length : 0,
+      not_signed: notSigned.length,
+      lapsed: subscription.transition_summary?.lapsed?.length || 0
+    }
   };
 }
 
@@ -1137,6 +1220,7 @@ async function settleRainCredits(subscriptionId, orgId, currentDays, actorId) {
 }
 
 app.post("/api/admin/subscriptions", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { year, month, pricePerMatch } = req.body;
   const orgId = req.user.org_id;
   if (!year || !month) return res.status(400).json({ error: "חסר חודש/שנה" });
@@ -1160,18 +1244,28 @@ app.post("/api/admin/subscriptions", asyncRoute(async (req, res) => {
 }));
 
 app.patch("/api/admin/subscriptions/:id", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { id } = req.params;
-  const { pricePerMatch, matchDates } = req.body;
+  const { pricePerMatch, matchDates, paymentDeadline } = req.body;
   const orgId = req.user.org_id;
   const { rows: before } = await query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2", [id, orgId]);
   if (!before[0]) return res.status(404).json({ error: "מנוי לא נמצא" });
+  // Moving the payment deadline: only while it hasn't been applied yet, and
+  // only to a future moment (the change-over runs once, at the deadline).
+  let deadline = null;
+  if (paymentDeadline !== undefined) {
+    if (before[0].transition_at) return res.status(409).json({ error: "המועד לתשלום כבר עבר ויושם — אי אפשר לשנות אותו", code: "transition_done" });
+    deadline = new Date(paymentDeadline);
+    if (Number.isNaN(deadline.getTime()) || deadline.getTime() <= Date.now()) return res.status(400).json({ error: "יש לבחור מועד עתידי" });
+  }
   const { rows } = await query(
     `UPDATE monthly_subscriptions SET
        price_per_match = COALESCE($3, price_per_match),
-       match_dates = COALESCE($4, match_dates)
+       match_dates = COALESCE($4, match_dates),
+       payment_deadline = COALESCE($5, payment_deadline)
      WHERE id = $1 AND org_id = $2
      RETURNING *`,
-    [id, orgId, pricePerMatch === undefined ? null : Number(pricePerMatch), matchDates === undefined ? null : JSON.stringify(matchDates)]
+    [id, orgId, pricePerMatch === undefined ? null : Number(pricePerMatch), matchDates === undefined ? null : JSON.stringify(matchDates), deadline ? deadline.toISOString() : null]
   );
   if (matchDates !== undefined) await settleRainCredits(id, orgId, rows[0].match_dates.length, req.user.id);
   await query(
@@ -1183,6 +1277,7 @@ app.patch("/api/admin/subscriptions/:id", asyncRoute(async (req, res) => {
 }));
 
 app.delete("/api/admin/subscriptions/:id", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { id } = req.params;
   const orgId = req.user.org_id;
   const { rows: before } = await query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2", [id, orgId]);
@@ -1197,63 +1292,153 @@ app.delete("/api/admin/subscriptions/:id", asyncRoute(async (req, res) => {
   res.status(204).end();
 }));
 
-// Publishing a month is also the moment the PREVIOUS month's slate gets
-// cleared: anyone still is_monthly_member who never paid for the previous
-// published window loses membership here. There is no scheduler in this
-// app — this reset is a deliberate side effect of the admin's own action,
-// not a background job.
+// D3 — publishing a month changes nobody's membership. It opens sign-ups
+// and payment for the month with a payment deadline; current members are
+// told what they owe and by when. At the deadline (processSubscriptionDeadlines
+// below) the existing rule is applied once: members who haven't paid for
+// this month (or a later one) become one-time players. Admin roles are never
+// touched — role and membership are independent, and admins pay like anyone.
+async function publishPreview(sub, orgId) {
+  const { rows: members } = await query(
+    `SELECT p.id, p.full_name, p.role, p.credits,
+            s.id AS signup_id, s.paid,
+            EXISTS (SELECT 1 FROM subscription_signups s2 JOIN monthly_subscriptions m2 ON m2.id = s2.subscription_id
+                    WHERE s2.player_id = p.id AND s2.paid AND m2.status = 'open' AND (m2.year, m2.month) > ($3, $4)) AS paid_later
+     FROM players p
+     LEFT JOIN subscription_signups s ON s.player_id = p.id AND s.subscription_id = $2
+     WHERE p.org_id = $1 AND p.is_monthly_member AND p.status = 'active'
+     ORDER BY p.full_name`,
+    [orgId, sub.id, sub.year, sub.month]
+  );
+  const { rows: others } = await query(
+    `SELECT s.id, s.paid, p.full_name FROM subscription_signups s JOIN players p ON p.id = s.player_id
+     WHERE s.subscription_id = $1 AND NOT p.is_monthly_member ORDER BY p.full_name`,
+    [sub.id]
+  );
+  const total = subscriptionTotal(sub);
+  const atRisk = members.filter((m) => !m.paid && !m.paid_later);
+  return {
+    month: sub.month, year: sub.year, price_per_match: sub.price_per_match, days: sub.match_dates.length, total_price: total,
+    first_game: [...sub.match_dates].sort()[0] || null,
+    members: members.map((m) => ({ id: m.id, name: m.full_name, role: m.role, credits: m.credits, signed_up: Boolean(m.signup_id), paid: Boolean(m.paid || m.paid_later) })),
+    at_risk: atRisk.map((m) => ({ id: m.id, name: m.full_name, role: m.role })),
+    already_paid: members.filter((m) => m.paid || m.paid_later).length + others.filter((o) => o.paid).length,
+    non_member_signups: others.map((o) => ({ id: o.id, name: o.full_name, paid: o.paid }))
+  };
+}
+
+app.get("/api/admin/subscriptions/:id/publish-preview", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
+  const { rows } = await query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2", [req.params.id, req.user.org_id]);
+  if (!rows[0]) return res.status(404).json({ error: "מנוי לא נמצא" });
+  res.json(await publishPreview(rows[0], req.user.org_id));
+}));
+
 app.post("/api/admin/subscriptions/:id/publish", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { id } = req.params;
   const orgId = req.user.org_id;
-  const { rows: before } = await query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2", [id, orgId]);
-  if (!before[0]) return res.status(404).json({ error: "מנוי לא נמצא" });
-  if (before[0].status !== "draft") return res.status(400).json({ error: "המנוי כבר פורסם" });
-
-  const { rows: updatedRows } = await query(
-    `UPDATE monthly_subscriptions SET status = 'open', published_at = now() WHERE id = $1 AND org_id = $2 RETURNING *`,
-    [id, orgId]
-  );
-  const updated = updatedRows[0];
-
-  const { rows: prevRows } = await query(
-    `SELECT id FROM monthly_subscriptions
-     WHERE org_id = $1 AND status = 'open' AND id <> $2 AND (year, month) < ($3, $4)
-     ORDER BY year DESC, month DESC LIMIT 1`,
-    [orgId, id, updated.year, updated.month]
-  );
-
-  let resetIds = [];
-  if (prevRows[0]) {
-    const { rows: nonPayers } = await query(
-      `SELECT p.id FROM players p
-       WHERE p.org_id = $1 AND p.is_monthly_member = true
-         AND NOT EXISTS (
-           SELECT 1 FROM subscription_signups s
-           WHERE s.subscription_id = $2 AND s.player_id = p.id AND s.paid = true
-         )`,
-      [orgId, prevRows[0].id]
+  const deadline = req.body.deadline ? new Date(req.body.deadline) : null;
+  if (!deadline || Number.isNaN(deadline.getTime())) return res.status(400).json({ error: "יש לבחור מועד אחרון לתשלום" });
+  if (deadline.getTime() <= Date.now()) return res.status(400).json({ error: "המועד האחרון לתשלום כבר עבר — בחרו מועד עתידי" });
+  const outcome = await withClient(async (client) => {
+    const { rows: before } = await client.query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2 FOR UPDATE", [id, orgId]);
+    if (!before[0]) return { status: 404, error: "מנוי לא נמצא" };
+    if (before[0].status !== "draft") return { status: 400, error: "המנוי כבר פורסם" };
+    if (!before[0].match_dates?.length) return { status: 400, error: "אין ימי משחק בחודש הזה" };
+    if (before[0].transition_at) return { status: 400, error: "מועד התשלום של החודש הזה כבר עבר ויושם — אי אפשר לפרסם אותו מחדש עם מועד חדש" };
+    const { rows: updated } = await client.query(
+      `UPDATE monthly_subscriptions SET status = 'open', published_at = now(), payment_deadline = $3
+       WHERE id = $1 AND org_id = $2 RETURNING *`,
+      [id, orgId, deadline.toISOString()]
     );
-    resetIds = nonPayers.map((row) => row.id);
-    await withClient(async (client) => {
-      await setMonthlyMembership(client, orgId, resetIds, false);
-      if (resetIds.length) {
-        await client.query(
-          `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-           VALUES ($1, $2, 'subscription_reset_non_payers', 'monthly_subscription', $3, $4)`,
-          [orgId, req.user.id, prevRows[0].id, JSON.stringify({ resetPlayerIds: resetIds })]
-        );
-      }
+    const sub = updated[0];
+    const { rows: members } = await client.query(
+      `SELECT p.id FROM players p WHERE p.org_id = $1 AND p.is_monthly_member AND p.status = 'active'
+         AND NOT EXISTS (SELECT 1 FROM subscription_signups s WHERE s.subscription_id = $2 AND s.player_id = p.id AND s.paid)`,
+      [orgId, id]
+    );
+    const label = `${sub.month}/${sub.year}`;
+    const pushItem = await recordNotification(client, {
+      orgId, playerIds: members.map((m) => m.id), kind: "subscription_open", subscriptionId: id, dedupeKey: `subscription_open:${id}`,
+      senderId: req.user.id,
+      title: `המנוי ל־${label} פתוח לתשלום`,
+      body: `${sub.match_dates.length} משחקים · ${subscriptionTotal(sub)} ₪. כדי להישאר מנוי צריך לשלם עד ${heDeadline(deadline)}. המנוי הנוכחי שלך בתוקף עד אז.`
     });
-  }
-
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, $2, 'admin_publish_subscription', 'monthly_subscription', $3, $4)`,
-    [orgId, req.user.id, id, JSON.stringify(updated)]
-  );
-  await rebalanceOpenRounds(orgId);
-  res.json({ subscription: await subscriptionWithSignups(id, orgId), resetCount: resetIds.length });
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'admin_publish_subscription', 'monthly_subscription', $3, $4)`,
+      [orgId, req.user.id, id, JSON.stringify({ ...sub, notifiedMembers: members.length })]
+    );
+    return { status: 200, pushes: [pushItem] };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+  pushRecorded(outcome.pushes);
+  res.json({ subscription: await subscriptionWithSignups(id, orgId), resetCount: 0 });
 }));
+
+// The deadline change-over (D3). Runs at start-up and once a minute, and
+// claims each month with a conditional UPDATE before doing anything, so it
+// happens exactly once — never twice (two processes, a retry) and never
+// missed (a restart just runs it on the next tick, late but once).
+// Keeps membership for anyone who paid this month or a later published one.
+let subscriptionDeadlinesRunning = false;
+async function processSubscriptionDeadlines() {
+  if (subscriptionDeadlinesRunning) return;
+  subscriptionDeadlinesRunning = true;
+  try {
+    const { rows: due } = await query(
+      `SELECT id, org_id FROM monthly_subscriptions
+       WHERE status = 'open' AND payment_deadline IS NOT NULL AND payment_deadline <= now() AND transition_at IS NULL
+       ORDER BY year, month`
+    );
+    for (const row of due) {
+      try {
+        const result = await withClient(async (client) => {
+          const { rows: claimed } = await client.query(
+            `UPDATE monthly_subscriptions SET transition_at = now()
+             WHERE id = $1 AND transition_at IS NULL AND status = 'open' AND payment_deadline <= now() RETURNING *`,
+            [row.id]
+          );
+          const sub = claimed[0];
+          if (!sub) return null;
+          const { rows: lapsed } = await client.query(
+            `SELECT p.id, p.full_name, p.role FROM players p
+             WHERE p.org_id = $1 AND p.is_monthly_member
+               AND NOT EXISTS (
+                 SELECT 1 FROM subscription_signups s JOIN monthly_subscriptions m ON m.id = s.subscription_id
+                 WHERE s.player_id = p.id AND s.paid AND m.status = 'open' AND (m.year, m.month) >= ($2, $3))`,
+            [sub.org_id, sub.year, sub.month]
+          );
+          const ids = lapsed.map((p) => p.id);
+          await setMonthlyMembership(client, sub.org_id, ids, false);
+          const summary = { lapsed: lapsed.map((p) => ({ id: p.id, name: p.full_name, role: p.role })), at: new Date().toISOString() };
+          await client.query("UPDATE monthly_subscriptions SET transition_summary = $2 WHERE id = $1", [sub.id, JSON.stringify(summary)]);
+          await client.query(
+            `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+             VALUES ($1, NULL, 'subscription_deadline_transition', 'monthly_subscription', $2, $3)`,
+            [sub.org_id, sub.id, JSON.stringify({ ...summary, deadline: sub.payment_deadline })]
+          );
+          const label = `${sub.month}/${sub.year}`;
+          const pushItem = await recordNotification(client, {
+            orgId: sub.org_id, playerIds: ids, kind: "subscription_lapsed", subscriptionId: sub.id, dedupeKey: `subscription_lapsed:${sub.id}`,
+            title: `המנוי ל־${label} לא שולם`,
+            body: "המועד לתשלום עבר, אז מעכשיו נרשמים למחזורים כשחקן חד־פעמי. אפשר עדיין לשלם על החודש — והמנוי יחזור מיד."
+          });
+          return { orgId: sub.org_id, pushes: [pushItem], changed: ids.length > 0 };
+        });
+        if (result) {
+          pushRecorded(result.pushes);
+          if (result.changed) await rebalanceOpenRounds(result.orgId);
+        }
+      } catch (error) {
+        console.error("subscription deadline failed", row.id, error);
+      }
+    }
+  } finally {
+    subscriptionDeadlinesRunning = false;
+  }
+}
 
 // Pulls a published month back to draft: hidden from players again, no new
 // sign-ups accepted, but every sign-up/payment already on it is untouched —
@@ -1261,6 +1446,7 @@ app.post("/api/admin/subscriptions/:id/publish", asyncRoute(async (req, res) => 
 // membership reset that may have happened when THIS was originally
 // published (that reset was about an earlier month, not this one).
 app.post("/api/admin/subscriptions/:id/unpublish", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { id } = req.params;
   const orgId = req.user.org_id;
   const { rows: before } = await query("SELECT * FROM monthly_subscriptions WHERE id = $1 AND org_id = $2", [id, orgId]);
@@ -1279,52 +1465,86 @@ app.post("/api/admin/subscriptions/:id/unpublish", asyncRoute(async (req, res) =
 }));
 
 app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { subId, signupId } = req.params;
-  const { paid } = req.body;
+  const paid = Boolean(req.body.paid);
   const orgId = req.user.org_id;
-  const { rows: before } = await query(
-    "SELECT * FROM subscription_signups WHERE id = $1 AND subscription_id = $2 AND org_id = $3",
-    [signupId, subId, orgId]
-  );
-  if (!before[0]) return res.status(404).json({ error: "הרשמה לא נמצאה" });
-  const { rows: subRows } = await query("SELECT match_dates FROM monthly_subscriptions WHERE id = $1", [subId]);
-  const monthDays = Array.isArray(subRows[0]?.match_dates) ? subRows[0].match_dates.length : 0;
-  const wasPaid = Boolean(before[0].paid);
-  await withClient(async (client) => {
-    if (paid && !wasPaid) {
+  // One transaction with the signup and the player locked: two admins (or a
+  // double tap) approving at once mark it paid once and spend credits once.
+  const outcome = await withClient(async (client) => {
+    const { rows: before } = await client.query(
+      "SELECT * FROM subscription_signups WHERE id = $1 AND subscription_id = $2 AND org_id = $3 FOR UPDATE",
+      [signupId, subId, orgId]
+    );
+    if (!before[0]) return { status: 404, error: "הרשמה לא נמצאה" };
+    const signup = before[0];
+    const { rows: subRows } = await client.query("SELECT * FROM monthly_subscriptions WHERE id = $1", [subId]);
+    const sub = subRows[0];
+    const monthDays = Array.isArray(sub?.match_dates) ? sub.match_dates.length : 0;
+    const { rows: playerRows } = await client.query("SELECT credits, is_monthly_member FROM players WHERE id = $1 FOR UPDATE", [signup.player_id]);
+    if (paid === Boolean(signup.paid)) return { status: 200, changed: false };
+    if (!paid && req.body.reverse !== true) {
+      return { status: 428, error: "ביטול תשלום מנוי דורש אישור מפורש", code: "confirm_reversal" };
+    }
+    let membership;
+    if (paid) {
       // The payment covers this month's days, and the player's credits were
       // knocked off what they owed (see amount_due) — so spend them now, or
       // the same credit would discount every month forever.
-      const { rows: playerRows } = await client.query("SELECT credits FROM players WHERE id = $1 FOR UPDATE", [before[0].player_id]);
       const used = Math.min(Number(playerRows[0]?.credits || 0), monthDays);
-      if (used) await client.query("UPDATE players SET credits = credits - $2 WHERE id = $1", [before[0].player_id, used]);
+      if (used) await client.query("UPDATE players SET credits = credits - $2 WHERE id = $1", [signup.player_id, used]);
       await client.query(
-        `UPDATE subscription_signups SET paid = true, paid_at = now(), paid_days = $2, credits_used = $3, rain_credits = 0 WHERE id = $1`,
-        [signupId, monthDays, used]
+        `UPDATE subscription_signups SET paid = true, paid_at = now(), paid_days = $2, credits_used = $3, rain_credits = 0, member_before_paid = $4 WHERE id = $1`,
+        [signupId, monthDays, used, Boolean(playerRows[0]?.is_monthly_member)]
       );
-    } else if (!paid && wasPaid) {
+      membership = true;
+      if (used) {
+        await client.query(
+          `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+           VALUES ($1, $2, 'credit_used', 'player', $3, $4)`,
+          [orgId, req.user.id, signup.player_id, JSON.stringify({ subscriptionId: subId, credits: used, reason: "subscription_payment" })]
+        );
+      }
+    } else {
       // Undo it all: refund the credits the payment used, take back any
       // rain-out credits it earned (only what's still unspent).
       await client.query(
         `UPDATE players SET credits = GREATEST(0, credits + $2 - $3) WHERE id = $1`,
-        [before[0].player_id, before[0].credits_used || 0, before[0].rain_credits || 0]
+        [signup.player_id, signup.credits_used || 0, signup.rain_credits || 0]
       );
       await client.query(
-        `UPDATE subscription_signups SET paid = false, paid_at = NULL, paid_days = NULL, credits_used = 0, rain_credits = 0 WHERE id = $1`,
+        `UPDATE subscription_signups SET paid = false, paid_at = NULL, paid_days = NULL, credits_used = 0, rain_credits = 0, member_before_paid = NULL WHERE id = $1`,
         [signupId]
       );
+      // Membership goes back to what it would be without this payment (D3):
+      // before the deadline, what the player had before it was marked; after
+      // the change-over, only another paid month keeps it.
+      const { rows: other } = await client.query(
+        `SELECT 1 FROM subscription_signups s JOIN monthly_subscriptions m ON m.id = s.subscription_id
+         WHERE s.player_id = $1 AND s.org_id = $2 AND s.paid AND s.id <> $3 AND m.status = 'open'
+           AND (m.year, m.month) >= ($4, $5) LIMIT 1`,
+        [signup.player_id, orgId, signupId, sub.year, sub.month]
+      );
+      membership = Boolean(other[0]) || (!sub.transition_at && signup.member_before_paid === true);
+      if (signup.credits_used || signup.rain_credits) {
+        await client.query(
+          `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+           VALUES ($1, $2, 'credit_restored', 'player', $3, $4)`,
+          [orgId, req.user.id, signup.player_id, JSON.stringify({ subscriptionId: subId, restored: signup.credits_used || 0, rainCreditsTakenBack: signup.rain_credits || 0, reason: "subscription_payment_reversed" })]
+        );
+      }
     }
-    // Marking paid IS what grants monthly membership, and unmarking IS what
-    // revokes it — see the migration's rationale — so this stays symmetric
-    // with the true direction rather than leaving a stale membership behind.
-    await setMonthlyMembership(client, orgId, [before[0].player_id], Boolean(paid));
+    await setMonthlyMembership(client, orgId, [signup.player_id], membership);
     await client.query(
       `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
        VALUES ($1, $2, $3, 'subscription_signup', $4, $5)`,
-      [orgId, req.user.id, paid ? "admin_mark_signup_paid" : "admin_mark_signup_unpaid", signupId, JSON.stringify({ playerId: before[0].player_id, subId })]
+      [orgId, req.user.id, paid ? "admin_mark_signup_paid" : "admin_mark_signup_unpaid", signupId,
+       JSON.stringify({ playerId: signup.player_id, subId, amount: Math.max(0, monthDays * sub.price_per_match), membershipAfter: membership })]
     );
+    return { status: 200, changed: true };
   });
-  await rebalanceOpenRounds(orgId);
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  if (outcome.changed) await rebalanceOpenRounds(orgId);
   res.json(await subscriptionWithSignups(subId, orgId));
 }));
 
@@ -1356,7 +1576,7 @@ async function paymentLinkFor(orgId, linkKey) {
 // `notify` this stamps the request time (their home screen then shows the
 // payment card until the admin marks them paid) and returns the push it
 // would send; the admin is then asked, and only `notify: true` sends it.
-async function sendPaymentLink(req, res, { table, rowId, playerId, body, linkKey, linkLabel }) {
+async function sendPaymentLink(req, res, { table, rowId, playerId, body, linkKey, linkLabel, matchId = null, subscriptionId = null }) {
   if (req.user.role !== "admin") return res.status(403).json({ error: "אין הרשאה לשלוח קישור תשלום" });
   const orgId = req.user.org_id;
   if (!(await paymentLinkFor(orgId, linkKey))) {
@@ -1367,14 +1587,27 @@ async function sendPaymentLink(req, res, { table, rowId, playerId, body, linkKey
     await query(`UPDATE ${table} SET payment_link_sent_at = now() WHERE id = $1 AND org_id = $2`, [rowId, orgId]);
     return res.status(201).json({ ok: true, notification });
   }
-  const { rows: players } = await query("SELECT id, full_name FROM players WHERE id = $1", [playerId]);
-  const result = await deliverNotification(
-    orgId, req.user.id, players, notification.title, notification.body, "player", players[0]?.full_name || "", "admin_send_payment_link"
+  // At most one payment push per request per day (unique dedupe key in the
+  // database): a double tap, a retry or a second admin can't spam the player.
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
+  const pushItem = await recordNotification({ query }, {
+    orgId, playerIds: [playerId], kind: "payment_request", senderId: req.user.id,
+    matchId: matchId || null, subscriptionId: subscriptionId || null,
+    dedupeKey: `payment_request:${table}:${rowId}:${day}`,
+    title: notification.title, body: notification.body
+  });
+  if (!pushItem) return res.status(409).json({ error: "כבר נשלחה היום בקשת תשלום לשחקן הזה", code: "already_sent" });
+  await query(
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+     VALUES ($1, $2, 'admin_send_payment_link', 'notification_log', $3, $4)`,
+    [orgId, req.user.id, pushItem.id, JSON.stringify({ playerId, table, rowId })]
   );
-  res.status(201).json({ ok: true, ...result });
+  pushRecorded([pushItem]);
+  res.status(201).json({ ok: true, recipientCount: 1 });
 }
 
 app.post("/api/admin/subscriptions/:subId/signups/:signupId/payment-link", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { subId, signupId } = req.params;
   const { rows } = await query(
     `SELECT s.id, s.player_id, s.paid, m.year, m.month, m.match_dates, p.credits
@@ -1398,13 +1631,15 @@ app.post("/api/admin/subscriptions/:subId/signups/:signupId/payment-link", async
     table: "subscription_signups",
     rowId: signup.id,
     playerId: signup.player_id,
+    subscriptionId: subId,
     body: `קישור לתשלום המנוי לחודש ${signup.month}/${signup.year} מחכה לך בעמוד הראשי באפליקציה.`
   });
 }));
 
 app.post("/api/admin/registrations/:registrationId/payment-link", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { rows } = await query(
-    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, p.is_monthly_member, m.status AS match_status
+    `SELECT r.id, r.player_id, r.match_id, r.status, r.payment_confirmed, p.is_monthly_member, m.status AS match_status, m.one_time_price, m.title
      FROM registrations r JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
      WHERE r.id = $1 AND r.org_id = $2`,
     [req.params.registrationId, req.user.org_id]
@@ -1421,11 +1656,13 @@ app.post("/api/admin/registrations/:registrationId/payment-link", asyncRoute(asy
     table: "registrations",
     rowId: registration.id,
     playerId: registration.player_id,
-    body: "קישור לתשלום על המחזור הקרוב מחכה לך בעמוד הראשי באפליקציה."
+    matchId: registration.match_id,
+    body: `${registration.one_time_price} ₪ על ${registration.title} — הקישור לתשלום מחכה לך בעמוד הראשי באפליקציה.`
   });
 }));
 
 app.delete("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
   const { subId, signupId } = req.params;
   const orgId = req.user.org_id;
   const { rows: before } = await query(
@@ -1445,6 +1682,15 @@ app.delete("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async
 // ---- Push notifications ----
 // Reaches every player's device, unlike the rest of /api/admin (which
 // stats_admin shares full access to) — worth the one extra role check.
+// Money, credits and subscriptions are full-admin only (D1); assistants
+// keep the matchday. Checked per endpoint and per field.
+function requireFinancialAdmin(req, res) {
+  if (req.user.role !== "admin") {
+    res.status(403).json({ error: "פעולה כספית שמורה למנהל ראשי", code: "full_admin_only" });
+    return false;
+  }
+  return true;
+}
 function requireFullAdmin(req, res) {
   if (req.user.role !== "admin") {
     res.status(403).json({ error: "אין הרשאה לשלוח התראות" });
@@ -1473,16 +1719,25 @@ app.post("/api/admin/notifications/preview", asyncRoute(async (req, res) => {
 const PUSH_ENABLED = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
 const NOTIFICATION_KIND_LABEL = {
   promotion: "קידום מההמתנה", postponed: "שינוי מועד", late_cancel: "ביטול אחרי פרסום הרכבים",
-  lineup_change: "שינוי בהרכב", reconfirm_declined: "לא מגיע במועד החדש"
+  lineup_change: "שינוי בהרכב", reconfirm_declined: "לא מגיע במועד החדש", demotion: "חזרה להמתנה",
+  reconfirm_deadline: "מועד אישור הגעה", payment_request: "בקשת תשלום", subscription_open: "מנוי חודשי נפתח",
+  subscription_lapsed: "מנוי לא חודש", round_deleted: "מחזור בוטל"
 };
-async function recordNotification(db, { orgId, playerIds, title, body, kind, matchId = null, senderId = null, push = true }) {
+// `dedupeKey`: a notice with the same key is written at most once per club
+// (unique index, see migration 021) — a retry, a refresh or two admins at
+// the same moment never create a second copy. Returns null when nothing new
+// was written, so nothing is pushed either.
+async function recordNotification(db, { orgId, playerIds, title, body, kind, matchId = null, subscriptionId = null, dedupeKey = null, senderId = null, push = true }) {
   const ids = [...new Set(playerIds.filter(Boolean))];
   if (!ids.length) return null;
   const { rows } = await db.query(
-    `INSERT INTO notification_log (org_id, sender_id, title, body, audience_type, audience_label, recipient_count, kind, match_id)
-     VALUES ($1, $2, $3, $4, 'system', $5, $6, $7, $8) RETURNING id`,
-    [orgId, senderId, title, body, NOTIFICATION_KIND_LABEL[kind] || kind, ids.length, kind, matchId]
+    `INSERT INTO notification_log (org_id, sender_id, title, body, audience_type, audience_label, recipient_count, kind, match_id, subscription_id, dedupe_key)
+     VALUES ($1, $2, $3, $4, 'system', $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (org_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+     RETURNING id`,
+    [orgId, senderId, title, body, NOTIFICATION_KIND_LABEL[kind] || kind, ids.length, kind, matchId, subscriptionId, dedupeKey]
   );
+  if (!rows[0]) return null;
   await db.query(
     "INSERT INTO notification_recipients (notification_id, player_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
     [rows[0].id, ids]
@@ -1954,8 +2209,37 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
     credits
   } = req.body;
   const orgId = req.user.org_id;
+  const creditsDelta = req.body.creditsDelta;
+  const touchesCredits = (credits !== undefined && credits !== null) || (creditsDelta !== undefined && creditsDelta !== null);
+  if ((touchesCredits || (is_monthly_member !== undefined && is_monthly_member !== null)) && !requireFinancialAdmin(req, res)) return;
   const { rows: before } = await query("SELECT * FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
   if (!before[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
+  // Credits change in their own transaction under the player's row lock:
+  // `creditsDelta` adds/removes relative to the balance at that moment, so a
+  // credit spent by a registration meanwhile is never overwritten; an
+  // absolute `credits` may carry `expectCredits` (the balance the admin
+  // saw) and is refused if it has changed since. Never below zero (also a
+  // CHECK in the database). Every change is logged with its reason.
+  if (touchesCredits) {
+    const outcome = await withClient(async (client) => {
+      const { rows: cur } = await client.query("SELECT credits FROM players WHERE id = $1 AND org_id = $2 FOR UPDATE", [playerId, orgId]);
+      const current = Number(cur[0].credits);
+      if (req.body.expectCredits !== undefined && Number(req.body.expectCredits) !== current) {
+        return { status: 409, error: `היתרה השתנתה בינתיים (עכשיו ${current}) — בדקו ונסו שוב`, code: "conflict" };
+      }
+      const next = creditsDelta !== undefined && creditsDelta !== null ? current + Math.trunc(Number(creditsDelta)) : Math.trunc(Number(credits));
+      if (!Number.isFinite(next) || next < 0) return { status: 400, error: "אי אפשר להוריד זיכויים מתחת לאפס" };
+      if (next === current) return { status: 200 };
+      await client.query("UPDATE players SET credits = $2 WHERE id = $1", [playerId, next]);
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'credit_adjusted', 'player', $3, $4)`,
+        [orgId, req.user.id, playerId, JSON.stringify({ before: current, after: next, delta: next - current, reason: String(req.body.creditReason || "עדכון ידני") })]
+      );
+      return { status: 200 };
+    });
+    if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  }
   // Only validate when the phone is actually changing — the players list's
   // inline editor resubmits every field (including an untouched phone) on
   // every save, and a pre-existing number that predates this validation
@@ -1979,10 +2263,10 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
        defense = COALESCE($9, defense),
        fitness = COALESCE($10, fitness),
        admin_note = COALESCE($11, admin_note),
-       credits = GREATEST(0, COALESCE($13, credits))
+       credits = credits
      WHERE id = $1 AND org_id = $12
      RETURNING *`,
-    [playerId, full_name, normalizedPhone, role, status, is_monthly_member, is_senior_pitch, attack, defense, fitness, admin_note, orgId, credits]
+    [playerId, full_name, normalizedPhone, role, status, is_monthly_member, is_senior_pitch, attack, defense, fitness, admin_note, orgId]
   );
   // Keep the membership row in step with whatever THIS request actually
   // changed — each COALESCEs against its own table's current value, never
@@ -2008,6 +2292,24 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   );
   if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) await rebalanceOpenRounds(orgId);
   res.json(rows[0]);
+}));
+
+// Why a player has the credits they have: every grant, use, restoration and
+// manual change, newest first, with the round or month it was about.
+app.get("/api/admin/players/:playerId/credit-history", asyncRoute(async (req, res) => {
+  const orgId = req.user.org_id;
+  const { rows } = await query(
+    `SELECT a.id, a.action, a.after_value, a.created_at, actor.full_name AS actor_name,
+            m.title AS match_title, m.match_date
+     FROM audit_log a
+     LEFT JOIN players actor ON actor.id = a.actor_id
+     LEFT JOIN matches m ON m.id::text = a.after_value->>'matchId'
+     WHERE a.org_id = $1 AND a.entity_type = 'player' AND a.entity_id = $2
+       AND a.action IN ('credit_used', 'credit_granted', 'credit_restored', 'credit_adjusted', 'rain_credit_granted', 'rain_credit_revoked')
+     ORDER BY a.created_at DESC LIMIT 50`,
+    [orgId, req.params.playerId]
+  );
+  res.json(rows);
 }));
 
 // Append-only log an admin can add to freely — distinct from the single
@@ -2556,15 +2858,34 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
   const { registrationId } = req.params;
   const { status, payment_confirmed, cancellation_reason, cancellation_review, credited, reconfirm_state } = req.body;
   const orgId = req.user.org_id;
+  // Money is full-admin only (D1): approving or reversing a payment, and
+  // deciding a cancellation's credit.
+  if ((payment_confirmed !== undefined || cancellation_review !== undefined || credited !== undefined) && !requireFinancialAdmin(req, res)) return;
   // One transaction under the round lock: no rebalance or other seat
   // decision on this round can interleave with this change.
   const done = await withClient(async (client) => {
     { const { rows: lockRows } = await client.query("SELECT match_id FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]); if (lockRows[0]) await lockMatch(client, lockRows[0].match_id); }
     const pushes = [];
-    const { rows: before } = await client.query("SELECT * FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]);
+    const { rows: before } = await client.query(
+      `SELECT r.*, p.is_monthly_member, m.one_time_price FROM registrations r
+       JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
+       WHERE r.id = $1 AND r.org_id = $2`,
+      [registrationId, orgId]
+    );
     if (!before[0]) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
     if (reconfirm_state !== undefined && !["confirmed", null].includes(reconfirm_state)) {
       { res.status(400).json({ error: "מצב אישור לא תקין" }); return null; }
+    }
+    // Payment: approving twice changes nothing (and logs nothing); reversing
+    // must be asked for explicitly and is refused for monthly members, whose
+    // rounds are covered by the subscription, not by a payment.
+    let paymentChange = payment_confirmed === undefined || payment_confirmed === null ? null : Boolean(payment_confirmed);
+    if (paymentChange === Boolean(before[0].payment_confirmed)) paymentChange = null;
+    if (paymentChange === false) {
+      if (before[0].is_monthly_member) { res.status(400).json({ error: "שחקן מנוי — אין תשלום על המחזור לבטל" }); return null; }
+      if (req.body.reverse !== true) {
+        res.status(428).json({ error: "ביטול תשלום דורש אישור מפורש", code: "confirm_reversal" }); return null;
+      }
     }
     const { rows } = await client.query(
       `UPDATE registrations SET
@@ -2578,9 +2899,39 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
         reconfirm_state = CASE WHEN $7::boolean THEN $8::text ELSE reconfirm_state END
        WHERE id = $1 AND org_id = $6
        RETURNING *`,
-      [registrationId, status, payment_confirmed, cancellation_reason, cancellation_review, orgId,
+      [registrationId, status, paymentChange, cancellation_reason, cancellation_review, orgId,
        reconfirm_state !== undefined, reconfirm_state ?? null]
     );
+    if (paymentChange === true) {
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'payment_confirmed', 'registration', $3, $4)`,
+        [orgId, req.user.id, registrationId, JSON.stringify({ playerId: rows[0].player_id, matchId: rows[0].match_id, amount: before[0].one_time_price })]
+      );
+    }
+    if (paymentChange === false) {
+      // Reversing a seat that was paid with a credit gives the credit back —
+      // the payment it stood for no longer exists. Cash is never refunded here.
+      const creditBack = Boolean(before[0].paid_with_credit);
+      if (creditBack) {
+        await client.query("UPDATE players SET credits = credits + 1 WHERE id = $1", [rows[0].player_id]);
+        await client.query("UPDATE registrations SET paid_with_credit = false WHERE id = $1", [registrationId]);
+      }
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'payment_reversed', 'registration', $3, $4)`,
+        [orgId, req.user.id, registrationId, JSON.stringify({
+          playerId: rows[0].player_id, matchId: rows[0].match_id, amount: creditBack ? 0 : before[0].one_time_price, creditRestored: creditBack
+        })]
+      );
+      if (creditBack) {
+        await client.query(
+          `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+           VALUES ($1, $2, 'credit_restored', 'player', $3, $4)`,
+          [orgId, req.user.id, rows[0].player_id, JSON.stringify({ registrationId, matchId: rows[0].match_id, reason: "payment_reversed" })]
+        );
+      }
+    }
     // Granted only the first time this cancellation is reviewed (before[0]
     // had no review yet) — reusing the button after the fact, or any retry,
     // must never grant a second credit for the same cancellation.
@@ -2823,34 +3174,150 @@ app.patch("/api/admin/matches/:matchId/registrations/reorder", asyncRoute(async 
   res.json(await getMatchBundle(done.matchId, true, orgId));
 }));
 
-app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
-  const { matchId } = req.params;
-  const orgId = req.user.org_id;
-  const { rows: before } = await query(
-    "SELECT * FROM matches WHERE id = $1 AND org_id = $2",
-    [matchId, orgId]
+// Deleting a round (full admin only). Nothing financial is lost:
+//  - every credit spent on the round comes back to its player, exactly once
+//    (unless it was already given back through a cancellation review);
+//  - cash payments are never refunded automatically — each becomes an open
+//    item ("financial_items") for the admin to resolve;
+//  - registered players are told, including about a returned credit;
+//  - all of it, and the deletion itself, happen in one transaction.
+// A round with recorded results can't be deleted this way.
+async function deletionSummary(db, match) {
+  const { rows: regs } = await db.query(
+    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.paid_with_credit, r.cancellation_review,
+            p.full_name, p.is_monthly_member,
+            EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'credit_granted' AND a.after_value->>'registrationId' = r.id::text) AS credited_back
+     FROM registrations r JOIN players p ON p.id = r.player_id
+     WHERE r.match_id = $1 ORDER BY p.full_name`,
+    [match.id]
   );
-  if (!before[0]) return res.status(404).json({ error: "מחזור לא נמצא" });
-
-  // Everything below a match cascades away with it — keep a record of what was
-  // destroyed, since this cannot be undone.
-  const { rows: counts } = await query(
+  const { rows: counts } = await db.query(
     `SELECT
-       (SELECT COUNT(*)::int FROM registrations WHERE match_id = $1) AS registrations,
        (SELECT COUNT(*)::int FROM pitches WHERE match_id = $1) AS pitches,
        (SELECT COUNT(*)::int FROM teams t JOIN pitches p ON p.id = t.pitch_id WHERE p.match_id = $1) AS teams,
        (SELECT COUNT(*)::int FROM game_results g JOIN pitches p ON p.id = g.pitch_id WHERE p.match_id = $1) AS games,
        (SELECT COUNT(*)::int FROM match_standouts WHERE match_id = $1) AS standouts`,
-    [matchId]
+    [match.id]
   );
+  const active = regs.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status));
+  const paidByCredit = regs.filter((r) => r.payment_confirmed && r.paid_with_credit && !r.is_monthly_member && !r.credited_back);
+  const paidCash = regs.filter((r) => r.payment_confirmed && !r.paid_with_credit && !r.is_monthly_member && !r.credited_back);
+  const pick = (r) => ({ registrationId: r.id, playerId: r.player_id, name: r.full_name, status: r.status });
+  return {
+    match: { id: match.id, title: match.title, match_date: match.match_date, status: match.status, one_time_price: match.one_time_price },
+    registrations: regs.length,
+    affected: active.map(pick),
+    credits_restored: paidByCredit.map(pick),
+    cash_payments: paidCash.map((r) => ({ ...pick(r), amount: Number(match.one_time_price || 0) })),
+    ...counts[0],
+    blocked: match.status === "stats_published" || (match.status === "finished" && counts[0].games > 0)
+      ? "במחזור יש תוצאות שנרשמו — אי אפשר למחוק אותו. אפשר להחזיר אותו לשלב קודם או להשאיר אותו בהיסטוריה."
+      : null
+  };
+}
 
-  await query("DELETE FROM matches WHERE id = $1 AND org_id = $2", [matchId, orgId]);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value)
-     VALUES ($1, $2, 'admin_delete_match', 'match', $3, $4)`,
-    [orgId, req.user.id, matchId, JSON.stringify({ match: before[0], deleted: counts[0] })]
-  );
-  res.json({ ok: true, deleted: counts[0] });
+app.get("/api/admin/matches/:matchId/delete-preview", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
+  const match = await getMatchById(req.params.matchId, req.user.org_id);
+  if (!match) return res.status(404).json({ error: "מחזור לא נמצא" });
+  res.json(await deletionSummary({ query }, match));
+}));
+
+app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
+  const { matchId } = req.params;
+  const orgId = req.user.org_id;
+  const outcome = await withClient(async (client) => {
+    const match = await lockMatch(client, matchId);
+    if (!match || match.org_id !== orgId) return { status: 404, error: "מחזור לא נמצא" };
+    const summary = await deletionSummary(client, match);
+    if (summary.blocked) return { status: 409, error: summary.blocked, code: "has_results" };
+    // Explicit confirmation of exactly what will happen.
+    if (req.body?.confirm !== true) return { status: 428, error: "מחיקת מחזור דורשת אישור", code: "confirm_delete", summary };
+    const when = `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}`;
+    const pushes = [];
+    for (const r of summary.credits_restored) {
+      await client.query("UPDATE players SET credits = credits + 1 WHERE id = $1", [r.playerId]);
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'credit_restored', 'player', $3, $4)`,
+        [orgId, req.user.id, r.playerId, JSON.stringify({ registrationId: r.registrationId, matchId, reason: "round_deleted", matchTitle: match.title, matchDate: match.match_date })]
+      );
+    }
+    for (const r of summary.cash_payments) {
+      await client.query(
+        `INSERT INTO financial_items (org_id, player_id, player_name, kind, amount, match_id, match_title, match_date, details)
+         VALUES ($1, $2, $3, 'deleted_round_payment', $4, $5, $6, $7, $8)
+         ON CONFLICT (org_id, kind, match_id, player_id) DO NOTHING`,
+        [orgId, r.playerId, r.name, r.amount, matchId, match.title, match.match_date, JSON.stringify({ registrationId: r.registrationId, status: r.status })]
+      );
+    }
+    const creditIds = new Set(summary.credits_restored.map((r) => r.playerId));
+    const cashIds = new Set(summary.cash_payments.map((r) => r.playerId));
+    const plain = summary.affected.filter((r) => !creditIds.has(r.playerId) && !cashIds.has(r.playerId)).map((r) => r.playerId);
+    pushes.push(await recordNotification(client, {
+      orgId, playerIds: plain, kind: "round_deleted", senderId: req.user.id, dedupeKey: `round_deleted:${matchId}`,
+      title: "המחזור בוטל", body: `${when} בוטל ולא יתקיים.`
+    }));
+    for (const r of summary.credits_restored) {
+      pushes.push(await recordNotification(client, {
+        orgId, playerIds: [r.playerId], kind: "round_deleted", senderId: req.user.id, dedupeKey: `round_deleted:${matchId}:${r.playerId}`,
+        title: "המחזור בוטל — הזיכוי חזר אליך", body: `${when} בוטל. הזיכוי ששילמת בו חזר לחשבון שלך ואפשר להשתמש בו במחזור הבא.`
+      }));
+    }
+    for (const r of summary.cash_payments) {
+      pushes.push(await recordNotification(client, {
+        orgId, playerIds: [r.playerId], kind: "round_deleted", senderId: req.user.id, dedupeKey: `round_deleted:${matchId}:${r.playerId}`,
+        title: "המחזור בוטל", body: `${when} בוטל. התשלום שלך (${r.amount} ₪) רשום אצל המנהל, שיחליט על החזר או זיכוי.`
+      }));
+    }
+    await client.query("DELETE FROM matches WHERE id = $1 AND org_id = $2", [matchId, orgId]);
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_delete_match', 'match', $3, $4, $5)`,
+      [orgId, req.user.id, matchId, JSON.stringify({ match }), JSON.stringify({
+        deleted: { registrations: summary.registrations, pitches: summary.pitches, teams: summary.teams, games: summary.games, standouts: summary.standouts },
+        creditsRestored: summary.credits_restored, cashPaymentsPending: summary.cash_payments, notified: summary.affected.length
+      })]
+    );
+    return { status: 200, summary, pushes };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, summary: outcome.summary });
+  pushRecorded(outcome.pushes);
+  res.json({ ok: true, deleted: outcome.summary });
+}));
+
+// Open money items (cash paid for a deleted round): the admin decides —
+// a credit for a future round, or handled outside the app (refunded / kept).
+// Resolved exactly once.
+app.post("/api/admin/financial-items/:id/resolve", asyncRoute(async (req, res) => {
+  if (!requireFinancialAdmin(req, res)) return;
+  const { credit, note } = req.body;
+  const orgId = req.user.org_id;
+  const outcome = await withClient(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE financial_items SET resolved_at = now(), resolved_by = $3, resolution = $4
+       WHERE id = $1 AND org_id = $2 AND resolved_at IS NULL RETURNING *`,
+      [req.params.id, orgId, req.user.id, credit ? "זיכוי למחזור הבא" : String(note || "טופל מחוץ לאפליקציה")]
+    );
+    if (!rows[0]) return { status: 409, error: "הפריט כבר טופל", code: "already_resolved" };
+    if (credit && rows[0].player_id) {
+      await client.query("UPDATE players SET credits = credits + 1 WHERE id = $1", [rows[0].player_id]);
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'credit_granted', 'player', $3, $4)`,
+        [orgId, req.user.id, rows[0].player_id, JSON.stringify({ financialItemId: rows[0].id, matchId: rows[0].match_id, reason: "deleted_round_payment" })]
+      );
+    }
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'financial_item_resolved', 'financial_item', $3, $4)`,
+      [orgId, req.user.id, rows[0].id, JSON.stringify({ playerId: rows[0].player_id, amount: rows[0].amount, resolution: rows[0].resolution })]
+    );
+    return { status: 200 };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json({ ok: true });
 }));
 
 app.post("/api/admin/matches/:matchId/pitches", asyncRoute(async (req, res) => {
@@ -4384,20 +4851,25 @@ async function processScheduledNotifications() {
     );
     for (const row of due) {
       try {
+        // Claim this occurrence first (conditional on the exact due time), so
+        // two API processes or an overlapping tick can never send it twice.
+        // A send that fails after the claim is not retried: a missed
+        // reminder is better than a duplicate one.
+        const { rowCount } = await query(
+          `UPDATE scheduled_notifications SET
+             next_send_at = CASE WHEN repeat_every_hours IS NOT NULL THEN next_send_at + (repeat_every_hours || ' hours')::interval ELSE next_send_at END,
+             active = repeat_every_hours IS NOT NULL,
+             last_sent_at = now()
+           WHERE id = $1 AND active AND next_send_at = $2`,
+          [row.id, row.next_send_at]
+        );
+        if (!rowCount) continue;
         const players = await resolveNotificationAudience(row.org_id, row.audience_type, row.audience_params);
         if (players.length) {
           await deliverNotification(
             row.org_id, row.sender_id, players, row.title, row.body,
             row.audience_type, row.audience_label, "scheduled_send_notification"
           );
-        }
-        if (row.repeat_every_hours) {
-          await query(
-            "UPDATE scheduled_notifications SET next_send_at = next_send_at + ($2 || ' hours')::interval, last_sent_at = now() WHERE id = $1",
-            [row.id, row.repeat_every_hours]
-          );
-        } else {
-          await query("UPDATE scheduled_notifications SET active = false, last_sent_at = now() WHERE id = $1", [row.id]);
         }
       } catch (error) {
         // One bad row (e.g. a stale audience reference) shouldn't block
@@ -4410,6 +4882,8 @@ async function processScheduledNotifications() {
   }
 }
 setInterval(processScheduledNotifications, 60_000);
+setInterval(processSubscriptionDeadlines, Number(process.env.SUBSCRIPTION_DEADLINE_TICK_MS) || 60_000);
+setTimeout(processSubscriptionDeadlines, 2_000);
 
 app.listen(port, "0.0.0.0", () => {
   console.log(`SQUADIO API listening on http://0.0.0.0:${port}`);

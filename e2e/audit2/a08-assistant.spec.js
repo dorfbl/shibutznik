@@ -77,7 +77,7 @@ test("assistant: delete round / delete player are visible?", async ({ page }) =>
   const asAssistant = await apiAs(W().assistant.phone);
   const del = await asAssistant("DELETE", `/api/admin/matches/${tmp.id}`, undefined, { raw: true });
   const credits = await asAssistant("PATCH", `/api/admin/players/${W().ones[15].id}`, { credits: 9 }, { raw: true });
-  if (del.status !== 200) await admin("DELETE", `/api/admin/matches/${tmp.id}`);
+  if (del.status !== 200) await admin("DELETE", `/api/admin/matches/${tmp.id}`, { confirm: true });
   if (credits.status === 200) await admin("PATCH", `/api/admin/players/${W().ones[15].id}`, { credits: 0 });
   state("A08 server refuses round deletion by an assistant", 403, del.status);
   state("A08 server refuses credit grants by an assistant", 403, credits.status);

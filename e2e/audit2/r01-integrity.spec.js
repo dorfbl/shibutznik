@@ -10,7 +10,7 @@ const made = [];
 async function round(opts) { const m = await apiFixture(opts); made.push(m.id); return m; }
 test.afterEach(async () => {
   const a = await adminApi();
-  while (made.length) await a("DELETE", `/api/admin/matches/${made.pop()}`, undefined, { raw: true });
+  while (made.length) await a("DELETE", `/api/admin/matches/${made.pop()}`, { confirm: true }, { raw: true });
 });
 async function setPlayer(p, fields) { await (await adminApi())("PATCH", `/api/admin/players/${p.id}`, fields); }
 const regOf = (b, p) => b.registrations.find((r) => r.player_id === p.id);

@@ -9,7 +9,7 @@ import { W, apiAs, adminApi, apiFixture, bundle, patchMatch, login, adminHome, s
 const made = [];
 test.afterEach(async () => {
   const a = await adminApi();
-  while (made.length) await a("DELETE", `/api/admin/matches/${made.pop()}`, undefined, { raw: true });
+  while (made.length) await a("DELETE", `/api/admin/matches/${made.pop()}`, { confirm: true }, { raw: true });
 });
 async function round(date, { teams = 2, size = 2, price = 30 } = {}) {
   const m = await apiFixture({ title: `R03 ${date}`, date, teams, size, price });

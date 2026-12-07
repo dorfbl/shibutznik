@@ -39,6 +39,13 @@ export default async function setup() {
   for (const [k, p] of [...members, ...ones].entries()) {
     await j("PATCH", `/api/admin/players/${p.id}`, { status: "active", attack: 5 + (k * 7) % 15, defense: 5 + (k * 5) % 15, fitness: 6 + (k * 3) % 14, is_monthly_member: k < MEMBERS.length }, at);
   }
+  // The club's payment links (fake https addresses on a reserved test
+  // domain — nothing is ever charged). A real club configures these in
+  // Club → Settings; several audit scenarios (N-G01) assume they exist.
+  await j("PATCH", "/api/admin/settings/payment_link", { value: {
+    url: "https://pay.example.test/round", days1: "https://pay.example.test/sub-1", days2: "https://pay.example.test/sub-2",
+    days3: "https://pay.example.test/sub-3", days4: "https://pay.example.test/sub-4", days5: "https://pay.example.test/sub-5"
+  } }, at);
   const pick = (p) => ({ id: p.id, phone: p.phone, name: p.name });
   const world = { org, slug: "e2e2-fc", joinCode: "TUE226", pw: PW, clubName: "הכוכבים של שלישי",
     admin: pick(admin), admin2: pick(admin2), assistant: pick(assistant), members: members.map(pick), ones: ones.map(pick) };

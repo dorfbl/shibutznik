@@ -62,8 +62,12 @@ function PlayerSheet({ player, onClose }) {
   const [notes, setNotes] = useState([]);
   const [answers, setAnswers] = useState([]);
   const [note, setNote] = useState("");
+  const [history, setHistory] = useState([]);
+  const money = data.user.role === "admin";
+  const loadHistory = () => player && api(`/api/admin/players/${player.id}/credit-history`).then(setHistory).catch(() => setHistory([]));
   useEffect(() => {
     if (!player) return;
+    loadHistory();
     setR({ attack: player.attack, defense: player.defense, fitness: player.fitness });
     api(`/api/admin/players/${player.id}/notes`).then(setNotes).catch(() => setNotes([]));
     api(`/api/admin/players/${player.id}/registration-answers`).then(setAnswers).catch(() => setAnswers([]));
@@ -110,7 +114,8 @@ function PlayerSheet({ player, onClose }) {
         </div>
 
         <div className="slab flat tight">
-          <Toggle on={player.is_monthly_member} onChange={(v) => save({ is_monthly_member: v }, v ? "סומן כמנוי" : "הוסר ממנויים")} label="מנוי חודשי" sub="נרשם בלי לשלם על כל מחזור" />
+          {money && <Toggle on={player.is_monthly_member} onChange={(v) => save({ is_monthly_member: v }, v ? "סומן כמנוי" : "הוסר ממנויים")} label="מנוי חודשי" sub="נרשם בלי לשלם על כל מחזור" />}
+          {!money && <div className="muted small" style={{ padding: "8px 4px" }}>{player.is_monthly_member ? "מנוי חודשי" : "לא מנוי"} · שינוי שמור למנהל הראשי</div>}
           <Toggle on={player.is_senior_pitch} onChange={(v) => save({ is_senior_pitch: v })} label="שחקן מגרש בכיר" sub="משובץ קודם למגרש הבכיר" />
         </div>
 
@@ -123,8 +128,25 @@ function PlayerSheet({ player, onClose }) {
 
         <div className="row between">
           <div><b>זיכויים</b><div className="muted small">משחק חינם אחד לכל זיכוי</div></div>
-          <Stepper value={player.credits} min={0} max={50} onChange={(v) => save({ credits: v })} />
+          {/* Sent with the balance this screen showed: if a credit was spent or
+              granted meanwhile the server refuses (409) instead of overwriting
+              it, and a retried request can never grant twice. */}
+          {money
+            ? <Stepper value={player.credits} min={0} max={50} onChange={(v) => save({ credits: v, expectCredits: player.credits, creditReason: "עדכון ידני" }, v > player.credits ? "נוסף זיכוי" : "הורד זיכוי").then((ok) => { if (ok) loadHistory(); })} />
+            : <b className="num">{player.credits}</b>}
         </div>
+        {history.length > 0 && (
+          <details className="slab flat tight" id="credit-history">
+            <summary className="small"><b>למה יש לו {player.credits} זיכויים?</b></summary>
+            <div className="list" style={{ marginTop: 6 }}>
+              {history.map((h) => (
+                <div key={h.id} className="li" style={{ minHeight: 0 }}>
+                  <span className="grow"><b style={{ fontWeight: 600 }}>{creditLine(h)}</b><small>{h.actor_name || "מערכת"} · {ago(h.created_at)}{h.match_title ? ` · ${h.match_title}` : h.after_value?.matchTitle ? ` · ${h.after_value.matchTitle}` : ""}</small></span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
 
         {bundle && player.status === "active" && (
           <div className="slab flat tight row">
@@ -165,4 +187,23 @@ function PlayerSheet({ player, onClose }) {
       </div>
     </Sheet>
   );
+}
+
+const CREDIT_REASON = {
+  round_deleted: "המחזור נמחק", payment_reversed: "תשלום בוטל", subscription_payment_reversed: "תשלום מנוי בוטל",
+  subscription_payment: "קוזז מתשלום מנוי", deleted_round_payment: "תשלום ממחזור שנמחק"
+};
+// One line per credit event, in words.
+function creditLine(h) {
+  const v = h.after_value || {};
+  const why = CREDIT_REASON[v.reason] ? ` · ${CREDIT_REASON[v.reason]}` : "";
+  switch (h.action) {
+    case "credit_used": return `נוצל${v.credits > 1 ? ` ${v.credits} זיכויים` : " זיכוי"}${v.subscriptionId ? " על מנוי" : " על מחזור"}`;
+    case "credit_granted": return `ניתן זיכוי${v.registrationId ? " · ביטול שאושר" : ""}${why}`;
+    case "credit_restored": return `הוחזר${v.restored > 1 ? ` ${v.restored} זיכויים` : " זיכוי"}${why}`;
+    case "credit_adjusted": return `${v.delta > 0 ? "+" : ""}${v.delta} ידנית (${v.before}→${v.after})${v.reason ? ` · ${v.reason}` : ""}`;
+    case "rain_credit_granted": return `+${v.delta} זיכוי גשם`;
+    case "rain_credit_revoked": return `${v.delta} זיכוי גשם (יום חלופי)`;
+    default: return h.action;
+  }
 }

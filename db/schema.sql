@@ -260,6 +260,11 @@ CREATE TABLE monthly_subscriptions (
   status          monthly_subscription_status NOT NULL DEFAULT 'draft',
   published_at    TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- D3 (see migrations/021): deadline for paying this month, and when the
+  -- deadline change-over ran (exactly once) and whom it affected.
+  payment_deadline   TIMESTAMPTZ,
+  transition_at      TIMESTAMPTZ,
+  transition_summary JSONB,
   UNIQUE (org_id, year, month)
 );
 
@@ -276,6 +281,8 @@ CREATE TABLE subscription_signups (
   paid_days       INTEGER,
   credits_used    INTEGER NOT NULL DEFAULT 0,
   rain_credits    INTEGER NOT NULL DEFAULT 0,
+  -- Membership before this payment was marked (restored if un-marked before the deadline).
+  member_before_paid BOOLEAN,
   UNIQUE (subscription_id, player_id)
 );
 
@@ -307,8 +314,34 @@ CREATE TABLE notification_log (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   -- System notifications: what it's about (promotion, postponed, ...) and the round (see 020).
   kind             TEXT,
-  match_id         UUID REFERENCES matches(id) ON DELETE SET NULL
+  match_id         UUID REFERENCES matches(id) ON DELETE SET NULL,
+  -- Payment / subscription notices (see 021): the month, and a key that
+  -- makes a notice unique per club (retries never create a second copy).
+  subscription_id  UUID REFERENCES monthly_subscriptions(id) ON DELETE SET NULL,
+  dedupe_key       TEXT
 );
+CREATE UNIQUE INDEX notification_log_dedupe ON notification_log (org_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+-- Money that needs an admin decision but whose registration no longer
+-- exists (cash paid for a deleted round). Never refunded automatically.
+CREATE TABLE financial_items (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id       UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  player_id    UUID REFERENCES players(id) ON DELETE SET NULL,
+  player_name  TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('deleted_round_payment')),
+  amount       INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  match_id     UUID,
+  match_title  TEXT,
+  match_date   DATE,
+  details      JSONB NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at  TIMESTAMPTZ,
+  resolved_by  UUID REFERENCES players(id) ON DELETE SET NULL,
+  resolution   TEXT
+);
+CREATE UNIQUE INDEX financial_items_once ON financial_items (org_id, kind, match_id, player_id);
+CREATE INDEX financial_items_open ON financial_items (org_id) WHERE resolved_at IS NULL;
 
 -- Exactly who got a given notification, so a player has somewhere in the
 -- app to see it again after tapping the OS push.

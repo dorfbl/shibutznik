@@ -4,7 +4,7 @@ import {
   Check, CheckCircle2, ClipboardList, Crown, Flag, Megaphone, Pencil, Plus, Radio, Send, Shirt as ShirtIcon,
   Trash2, Trophy, UserPlus, Users, Wallet, CircleAlert, CalendarPlus, Shuffle, Eye, EyeOff, Gift, CalendarClock, UserCheck, UserX, Hourglass
 } from "lucide-react";
-import { del, patch, post } from "../../lib/api.js";
+import { api, del, patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, SwipeCommit, Toggle, burst } from "../../ui/kit.jsx";
 import { STAGES, stageIndex, capacityOf, findAssignment } from "../../lib/rules.js";
@@ -14,6 +14,7 @@ import { TeamsSheet } from "./Teams.jsx";
 import { ResultsSheet } from "./Results.jsx";
 import { PlayersPanel } from "./Players.jsx";
 import { ClubPanel } from "./Club.jsx";
+import { PaymentsSheet } from "./Payments.jsx";
 
 export function AdminScreen() {
   const { admin } = useApp();
@@ -72,6 +73,7 @@ function RoundControl() {
       <PostponeSheet open={sheet === "postpone"} bundle={bundle} onClose={() => setSheet(null)} />
       <QueueSheet open={sheet === "queue"} onClose={() => setSheet(null)} />
       <TeamsSheet open={sheet === "teams"} onClose={() => setSheet(null)} />
+      <PaymentsSheet open={sheet === "payments"} onClose={() => setSheet(null)} />
       <ResultsSheet open={sheet === "results"} onClose={() => setSheet(null)} />
     </div>
   );
@@ -235,6 +237,7 @@ function RegistrationSwitches({ match }) {
 function Tools({ bundle, open }) {
   const items = [
     ["queue", "נרשמים ותור", ClipboardList, `${bundle.registrations.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status)).length} בתור`],
+    ["payments", "תשלומים", Wallet, paymentsLine(bundle)],
     ["teams", "מגרשים וקבוצות", Users, `${bundle.pitches.length} מגרשים`],
     ["results", "תוצאות ומצטיינים", Trophy, `${bundle.games.length} משחקים`]
   ];
@@ -253,13 +256,24 @@ function Tools({ bundle, open }) {
   );
 }
 
+// One line for the tools list: who still owes money on this round.
+function paymentsLine(bundle) {
+  const seated = bundle.registrations.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status));
+  const unpaid = seated.filter((r) => !r.is_monthly_member && !r.payment_confirmed && r.status !== "standby").length;
+  const paid = seated.filter((r) => !r.is_monthly_member && r.payment_confirmed).length;
+  return unpaid ? `${unpaid} לא שילמו · ${paid} שילמו` : `${paid} שילמו · אין חובות`;
+}
+
 /* ─── Alerts: everything waiting on the admin, actionable in place ─── */
 function Alerts() {
-  const { admin, run, loadAdmin } = useApp();
+  const { admin, run, loadAdmin, data } = useApp();
+  // Money decisions are the full admin's (D1); assistants see them read-only.
+  const money = data.user.role === "admin";
   const joins = admin.pendingJoinRequests || [];
   const pays = admin.pendingPayments || [];
   const cancels = admin.pendingCancellations || [];
-  if (!joins.length && !pays.length && !cancels.length) {
+  const items = admin.financialItems || [];
+  if (!joins.length && !pays.length && !cancels.length && !items.length) {
     return (
       <Reveal className="slab row">
         <span className="round-btn" style={{ background: "var(--volt-dim)", color: "var(--volt)", border: 0 }}><CheckCircle2 size={20} /></span>
@@ -277,8 +291,19 @@ function Alerts() {
       ))}
       {pays.map((p) => (
         <AlertCard key={p.id} tone="gold" icon={<Wallet size={18} />} kicker={`תשלום · ${shortDate(p.match_date)}`} title={p.player_name} sub={`${shekel(p.one_time_price)} · ${p.match_title}`} avatar={p.player_avatar_url}>
-          <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${p.id}`, { payment_confirmed: true }), { ok: "התשלום אושר" })}><Check size={16} /> שולם</Btn>
+          {money && <Btn className="primary sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${p.id}`, { payment_confirmed: true }), { ok: "התשלום אושר" })}><Check size={16} /> שולם</Btn>}
           <PaymentLinkButton registrationId={p.id} name={p.player_name} />
+        </AlertCard>
+      ))}
+      {items.map((it) => (
+        <AlertCard key={it.id} tone="gold" icon={<Wallet size={18} />} kicker={`מחזור שנמחק · ${shortDate(it.match_date)}`} title={it.player_name}
+          sub={`שילם ${shekel(it.amount)} על ${it.match_title || "מחזור"} — המחזור נמחק. שום דבר לא הוחזר אוטומטית.`}>
+          {money ? (
+            <>
+              <Btn className="sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: true }), { ok: `ניתן זיכוי ל${it.player_name}` })}><Gift size={16} /> זיכוי</Btn>
+              <Btn className="ghost sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: false, note: "טופל מחוץ לאפליקציה" }), { ok: "סומן כמטופל" })}>טופל בחוץ</Btn>
+            </>
+          ) : <span className="muted small">ממתין להחלטת המנהל הראשי</span>}
         </AlertCard>
       ))}
       {cancels.map((c) => (
@@ -290,8 +315,12 @@ function Alerts() {
             {c.cancellation_reason}
             {c.reconfirm_state === "declined" && <div>המועד השתנה — זה לא ביטול של השחקן. {c.payment_confirmed && !c.is_monthly_member ? "מומלץ זיכוי." : ""}</div>}
           </>}>
-          <Btn className="sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "אושר זיכוי", credited: true }), { ok: "ניתן זיכוי" })}><Gift size={16} /> זיכוי</Btn>
-          <Btn className="ghost sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "טופל ללא זיכוי" }), { ok: "סומן כמטופל" })}>בלי זיכוי</Btn>
+          {money ? (
+            <>
+              <Btn className="sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "אושר זיכוי", credited: true }), { ok: "ניתן זיכוי" })}><Gift size={16} /> זיכוי</Btn>
+              <Btn className="ghost sm grow" onClick={() => run(() => patch(`/api/admin/registrations/${c.id}`, { cancellation_review: "טופל ללא זיכוי" }), { ok: "סומן כמטופל" })}>בלי זיכוי</Btn>
+            </>
+          ) : <span className="muted small">ממתין להחלטת המנהל הראשי</span>}
         </AlertCard>
       ))}
     </div>
@@ -303,7 +332,7 @@ function moneyLabel(c) {
   if (c.is_monthly_member) return "מנוי";
   if (c.paid_with_credit) return "שילם בזיכוי";
   if (c.payment_confirmed) return `שילם ${shekel(c.one_time_price)}`;
-  return "לא שילם";
+  return c.payment_link_sent_at ? "לא שולם — אולי שילם מחוץ לאפליקציה, בדקו" : "לא שילם";
 }
 const moneyTone = (c) => (c.is_monthly_member ? "volt" : c.payment_confirmed ? "gold" : "");
 
@@ -511,7 +540,8 @@ export function PaymentLinkButton({ registrationId, name, path }) {
 
 /* ─── Create / edit fixture ─── */
 function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
-  const { run, loadAdmin, adminSel, confirm } = useApp();
+  const { run, loadAdmin, adminSel, confirm, data } = useApp();
+  const isFullAdmin = data.user.role === "admin";
   const offerPush = useOfferPush();
   const blank = { title: "", match_date: nextSunday(), starts_at: "21:30", location: "", teams_per_pitch: 3, players_per_team: 5, one_time_price: 39, banner: "", open_members: false, open_ones: false };
   // With people registered, a new date/time/place is a postponement — its own flow.
@@ -595,10 +625,14 @@ function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
         )}
         <Btn className="primary block big-cta" disabled={!f.match_date} onClick={save}>{editing ? "שמירה" : "פתיחת המחזור"}</Btn>
         {editing && (
-          <Btn className="danger block" onClick={async () => {
-            if (await confirm({ title: "למחוק את המחזור?", text: "כל ההרשמות, הקבוצות והתוצאות יימחקו לצמיתות.", danger: true, confirmLabel: "החליקו למחיקה" })) {
+          isFullAdmin && <Btn className="danger block" onClick={async () => {
+            // Show exactly what happens to people and money before deleting.
+            const sum = await run(() => api(`/api/admin/matches/${editing.id}/delete-preview`), { reload: false, reloadAdmin: false });
+            if (!sum) return;
+            if (sum.blocked) { await confirm({ title: "אי אפשר למחוק את המחזור", text: sum.blocked, swipe: false, confirmLabel: "הבנתי", cancelLabel: "סגירה" }); return; }
+            if (await confirm({ title: "למחוק את המחזור?", text: deleteSummaryText(sum), danger: true, confirmLabel: "החליקו למחיקה" })) {
               adminSel.current.matchId = null;
-              const r = await run(() => del(`/api/admin/matches/${editing.id}`), { ok: "המחזור נמחק" });
+              const r = await run(() => del(`/api/admin/matches/${editing.id}`, { confirm: true }), { ok: "המחזור נמחק" });
               if (r) onClose();
             }
           }}><Trash2 size={16} /> מחיקת המחזור</Btn>
@@ -606,6 +640,16 @@ function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
       </div>
     </Sheet>
   );
+}
+
+function deleteSummaryText(sum) {
+  const names = (list) => list.map((r) => r.name).join(", ");
+  const lines = [`${sum.registrations} הרשמות, ${sum.teams} קבוצות ו־${sum.games} משחקים יימחקו לצמיתות.`];
+  if (sum.affected.length) lines.push(`${sum.affected.length} רשומים יקבלו הודעה שהמחזור בוטל.`);
+  if (sum.credits_restored.length) lines.push(`זיכויים יחזרו אוטומטית ל: ${names(sum.credits_restored)}.`);
+  if (sum.cash_payments.length) lines.push(`שילמו בכסף (לא מוחזר אוטומטית — יופיע אצלך לטיפול): ${sum.cash_payments.map((r) => `${r.name} ${shekel(r.amount)}`).join(", ")}.`);
+  if (!sum.credits_restored.length && !sum.cash_payments.length) lines.push("אין תשלומים או זיכויים במחזור הזה.");
+  return lines.join("\n");
 }
 
 function nextSunday() {
