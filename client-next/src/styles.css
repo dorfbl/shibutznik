@@ -425,8 +425,35 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
 .goal-pad button:active { transform: scale(.94); }
 
 /* timer */
-.timer { display: grid; justify-items: center; gap: 12px; }
-.timer .clock-face { font-size: 92px; }
+.timer { display: grid; justify-items: center; gap: 8px; padding-block: 10px; }
+.timer .clock-face { font-size: clamp(34px, 10.5vw, 72px); line-height: 1; }
+.timer-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; max-width: 100%; }
+.timer-go { min-width: 92px; min-height: 52px; padding: 0 16px; font-size: 17px; }
+.timer-tools { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.timer-tools .btn.icon { width: 44px; height: 44px; min-height: 44px; padding: 0; }
+.timer-tools .stepper { padding: 2px; gap: 2px; }
+.timer-tools .stepper button { width: 44px; height: 44px; }
+.timer-tools .stepper output { min-width: 34px; }
+/* Live screen (A1-03): nothing wider than the phone, at any width. */
+.live-screen .scoreboard { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; }
+.live-screen .scoreboard .tname { overflow-wrap: anywhere; line-height: 1.2; }
+.live-screen .scoreboard .score { font-size: clamp(44px, 14vw, 64px); }
+.live-screen .goal-pad { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.live-screen .goal-pad button { min-height: 76px; padding: 8px 6px; text-align: center; overflow-wrap: anywhere; line-height: 1.15; }
+.live-screen .live-actions .btn { min-width: 0; white-space: normal; height: auto; min-height: 52px; }
+.live-screen .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.live-screen .list { grid-template-columns: minmax(0, 1fr); }
+.live-screen .list > * { min-width: 0; }
+@media (max-width: 360px) {
+  .live-screen .timer-go { min-width: 84px; padding: 0 12px; }
+  .live-screen .live-game { padding-block: 12px; }
+  .live-screen .scoreboard .side { gap: 2px; }
+  .live-screen .scoreboard svg { width: 34px; height: 34px; }
+  .live-screen .goal-pad button { min-height: 58px; gap: 2px; }
+  .live-screen .goal-pad svg { width: 26px; height: 26px; }
+}
+.undo-bar { position: fixed; z-index: 80; inset-inline: 12px; bottom: calc(var(--dock-h) + var(--safe-b) + 24px); display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border-radius: 20px; background: var(--slab-solid); border: 1px solid var(--edge-2); box-shadow: var(--shadow); max-width: 520px; margin-inline: auto; }
 .timer.warn .clock-face { color: var(--flare); }
 
 /* admin stage track */

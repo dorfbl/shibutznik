@@ -61,17 +61,17 @@ Status: Pending · In Progress · Fixed · Verified · Requires Approval · Defe
 | N-G03 | high | New month silently downgrades unpaid members (incl. admins) | Rule + UX | RC11 | 4 | **Verified** (B4, D3: r04 + a07) |
 | N-G02 | medium | Un-marking a paid subscription is one unconfirmed tap | UX | RC12 | 4 | **Verified** (B4: r04 + a07) |
 | N-H02 | high | Assistants have full admin power except push | Rule | RC13 | 5 | **Verified** (B5: D1 matrix server + UI; r05 + a08) |
-| N-F01 | medium | Un-publishing a finished round is one unconfirmed tap | UX | RC12 | 6 | Pending |
-| A1-16 | medium | Deleting a goal has no confirmation or undo | UX | RC12 | 6 | Pending (Undo, per plan §6) |
-| A1-17 | low | "Delete game" uses native confirm() | UX | RC12 | 6 | Pending |
-| A1-21 | low | Deleting a scheduled notification has no confirmation | UX | RC12 | 5 | **Fixed** (B5: confirm with "השארה"/pause alternative; not covered by a test) |
-| A1-05 | medium | Stage's main action is below the fold on a phone | UX | RC16 | 5 | **Improved** (B5: 644–1065 px instead of 766–1784 px at 360×780; still below the first screen during registration — see limitations) |
+| N-F01 | medium | Un-publishing a finished round is one unconfirmed tap | UX | RC12 | 6 | **Verified** (B6: informed swipe-confirm, server-enforced; r06 + a06) |
+| A1-16 | medium | Deleting a goal has no confirmation or undo | UX | RC12 | 6 | **Verified** (B6: immediate removal + undo; r06 + baseline 06) |
+| A1-17 | low | "Delete game" uses native confirm() | UX | RC12 | 6 | **Verified** (B6: in-app confirmation; r06 + baseline 06) |
+| A1-21 | low | Deleting a scheduled notification has no confirmation | UX | RC12 | 5 | **Verified** (B5 follow-up: confirm with keep / pause instead / delete; r05b + baseline 09) |
+| A1-05 | medium | Stage's main action is below the fold on a phone | UX | RC16 | 5 | **Verified** (B5 follow-up: registration controls in the header; swipe on the first screen at 320–390 px; r05b + u06) |
 | N-A02 | low | Invite link buried in Club → Settings | UX | RC16 | 5 | **Verified** (B5: players panel + add-player search; r05 + a01) |
 | A1-04 | medium | Re-balancing spreads players thinly over every open pitch | Rule | — | 3f | **Verified** (D5 approved 2026-12-07: r03b) |
-| N-F02 | medium | Editing a score by hand leaves scorers out of sync | Rule | RC14 | 6 | Approved (D2) — Batch 6 |
-| N-F03 | medium | Last week's table disappears when the next round opens | UX | RC14 | 6 | Pending |
-| A1-03 | high | Live screen scrolls sideways below 390px | Bug | RC15 | 6 | Pending |
-| A1-06 | low | Whistle and horn load from the classic app's files | Bug | RC15 | 6 | Pending |
+| N-F02 | medium | Editing a score by hand leaves scorers out of sync | Rule | RC14 | 6 | **Verified** (B6, D2: score = goal records, unknown scorer; r06 + a06) |
+| N-F03 | medium | Last week's table disappears when the next round opens | UX | RC14 | 6 | **Verified** (B6: last published table, labelled; r06 + a06) |
+| A1-03 | high | Live screen scrolls sideways below 390px | Bug | RC15 | 6 | **Verified** (B6: 320–430 px, night + day; r06 + u06 + baseline 10) |
+| A1-06 | low | Whistle and horn load from the classic app's files | Bug | RC15 | 6 | **Verified** (B6: own files under /next/sounds; r06b) |
 | A1-07 | medium | Day theme: lime accent text fails contrast | Bug (a11y) | RC15 | 7 | Pending |
 | A1-08 | low | Subscription "paid" switch has no name | Bug (a11y) | RC15 | 7 | Pending |
 | A1-09 | low | Small tap targets in admin settings and filters | UX | RC15 | 7 | Pending |
@@ -287,6 +287,81 @@ Seen once in 4 full baseline runs. Hypotheses tested directly (temporary experim
 
 **Known limitations:** registration-stage main action still below the first screen (outstanding decision 4); the classic app shows assistants generic 403 messages for the new full-admin fields; push cannot be verified end-to-end here (no push keys in tests) — delayed pushes are verified through `pushed_at`. No new migration in Batch 5 (022 belongs to the Batch 4 follow-up).
 
+## Batch 6 — LIVE match operation and results
+
+**Approved behaviour implemented (D2 and the Batch 6 brief of 2026-12-07):**
+- **Score = goal records (D2, N-F02).** A score changes only by adding or removing a goal record, on the live screen and in the admin results alike. Raising a score asks who scored: a player of the team (then the assist, or "בלי בישול"), **"לא ידוע מי הבקיע"** (counts for the score and the standings, never for any player — no invented statistics), or an own goal of the other team. Lowering a score removes a chosen goal; when the side has only one candidate it is removed directly. Correcting the scorer of a recorded goal ("לחיצה על שער") moves it between players without touching the score. A typed-in game gets one record per goal (a row left without a scorer = "unknown"). The classic app's free score field is refused (428 + link to /next/); its goal add/remove still works and keeps the score in step.
+- **Old games without records** (typed as a score only, before D2): shown as "N שערים בלי רישום"; "מי הבקיע?" names one of them (score unchanged — backfill), and lowering removes one of them first (nobody loses a goal). Nothing is converted automatically.
+- **Penalty shootouts** stay a game attribute (the shoot-out winner of a level game) — never goal records, never in scorer statistics (said on screen). A goal that breaks the tie clears the winner; undoing that goal's removal brings the winner back.
+- **Goal removal with undo (A1-16).** The trash icon removes the goal at once (score updates immediately, no dialog during play) and an undo bar ("השער נמחק · ביטול") stays for 8 s. Undo restores the same record — id, scorer, assist, team, time — the score it lowered and the shoot-out winner it cleared; exactly once (two undo taps / two phones → restored once; an undo of an older removal after the goal was removed again → refused); other admins' changes made meanwhile are kept. Repeated removal (retry, second phone) is a no-op that says so. No network answer → the undo stays offered ("הביטול לא נשמר") and a retry is harmless. Server keeps the removal for 15 min.
+- **Ending games / stale screens.** "סיום משחק" ends the game (idempotent); from then on a goal from any phone still showing it is refused with "המשחק הזה כבר הסתיים — השער לא נשמר" (409) instead of being recorded late; "חזרה למשחק" reopens the newest game if it was ended by mistake. Starting the next game ends the previous one. A goal into an older game from a stale phone is refused as before (Batch 1), and the screen moves to the new game.
+- **Active / completed / historical games.** The live card shows the pitch and game number with "בלייב" or "המשחק הסתיים"; previous games are listed as such ("תיקון דרך ״תוצאות״"). The admin editor says which game is edited and what it affects ("משחק N שהסתיים … מעדכן את הטבלה, הכובשים וכרטיסי השחקנים — התוצאות כבר פורסמו, כולם יראו את התיקון מיד" / "זה המשחק שמשוחק עכשיו בלייב"). Editing an older game never changes the live game; a game typed in during play is inserted **before** the game in progress, so phones keep recording into the right game. Team/ending/shoot-out edits carry what the editor saw and are refused (409) if another admin changed them; changing the teams of a game that has goals is refused (the goals would point at the wrong teams). Every change is in the activity log (with "published" when it corrected published results); deleting a game keeps a snapshot of it and its goals in the log.
+- **Publishing and reopening (N-F01).** Publishing stays a swipe; a second publish (two admins / a retry) is refused by the stage guard and logged once. Un-publishing needs an informed swipe-confirm: "לפתוח מחדש תוצאות שפורסמו?" — players lose this round's table until republished, games/goals/standouts are kept, small corrections don't need it ("תיקון תוצאות" fixes published results in place). The server enforces it (428 without `confirmReopenResults`; the classic app is sent to /next/). Results state is shown in the stage and in the results sheet: **טיוטה / פורסמו (date) / ממתינות לפרסום מחדש**; the results-sheet table is labelled "זמנית — לא פורסמה" vs "רשמית". Going back from "finished" to the live stage also asks.
+- **Last published table (N-F03).** The player's Table tab shows the latest *published* round while the next one is prepared or played, labelled "רשמי · פורסם · <round> · <date>", with a line about the current round (being played / results not yet published / not played yet). Standings are computed exactly as before (no new rules).
+- **LIVE layout (A1-03).** No sideways scrolling at 320–430 px: the clock is one compact row (time + start/stop) with tools below (reset, minutes, mute); scoreboard columns can shrink and long team names wrap; goal buttons, actions and penalty chips wrap instead of overflowing. The score and both goal buttons are on the first screen (above the navigation bar) at every width, in night and day themes. Goal buttons ≥ 44 px; clock steppers 44 px with names ("דקה פחות/יותר" — also covers part of A1-18).
+- **Sounds (A1-06):** whistle and horn are the new app's own files (`client-next/public/sounds/`), loaded from the app's base path.
+- **Delete game (A1-17):** in-app confirmation (goals count, "השארה"), not the browser's `confirm()`.
+- **Assistants:** start/end games, score, remove/undo, correct results and publish (D1: results = A); reopening published results is also A (operational), always behind the confirmation.
+
+### LIVE measurements (before = commit 955d4f7's predecessor code, i.e. Batch 5; after = this batch)
+
+`e2e/audit2/u06-live-ux.spec.js`, admin on the LIVE tab, two active pitches, a long team name ("סגול לילך מנצנץ") and a long player name, a game at 1:1 with an assist. Screenshots `docs/ux/batch6/{before,after}/live-*.jpg`. The first screen ends at the navigation bar (window − 86 px: 482 at 320×568, 581 at 375×667).
+
+| Phone (theme) | Page width before → after | Score top | Goal buttons top | Buttons < 40 px |
+|---|---|---|---|---|
+| 320×568 (night / day) | **385 → 320** | 471 → 274 | 579 (hidden under the bar) → **357** | 10 → 0 |
+| 360×780 | **385 → 360** | 471 → 274 | 579 → 357 | 10 → 0 |
+| 375×667 | **385 → 375** | 471 → 280 | 579 (hidden) → **362** | 10 → 0 |
+| 390×844 (night / day) | 390 → 390 | 471 → 280 | 579 → 362 | 10 → 0 |
+| 430×932 | 430 → 430 | 471 → 280 | 559 → 362 | 10 → 0 |
+
+Before, the clock took ~390 px (92 px digits, controls on a 385 px row), so on 320×568 and 375×667 phones the goal buttons were below the navigation bar and the page scrolled sideways below 390 px. After: the clock is two short rows (time + start/stop; reset · minutes · mute), and with several pitches the pitch switcher sits inside the game card under the scoring controls (the card's title names the active pitch) — first tried above the card, which left the goal buttons half under the bar at 320×568, so it was moved. No sideways scrolling at any width; score, team names and both goal buttons fully above the bar at every width (r06 asserts it, night and day, with one pitch and with two).
+
+**LIVE workflow (taps from the LIVE tab):**
+
+| Workflow | Before | After |
+|---|---|---|
+| Select a pitch | 1 (switcher at the top, overflowed < 390 px) | 1 (in the game card under the goal buttons; fits at 320) |
+| Start a game (choose 2 teams) | 4 | 4 ("משחק הבא" after an ended game is the main button) |
+| Goal with scorer (± assist) | 3 | 3 |
+| Goal, scorer unknown | not possible (had to name someone) | **2** ("לא ידוע מי הבקיע") |
+| Own goal | 2 | 2 |
+| Penalty-shootout winner | 1 | 1 (says penalties aren't goals) |
+| Correct a wrong goal | 1 tap, irreversible, then re-enter (3) | 1 tap, **undo 1 tap** for 8 s, no dialog |
+| End a game | — (only implicitly by starting the next) | 1 ("סיום משחק"; reopen 1) |
+| Next game | 4 | 4 (ends the previous one) |
+| Delete a game | browser `confirm()` (2) | in-app confirmation with goal count (2) |
+| Edit a finished game's score (+1) | Results → edit → "+" → save (4), scorers left out of step | Results → edit → "+" → scorer (4–5), saved at once, score = records |
+| Lower a finished game's score | edit → "−" → save (3), a scorer kept a goal that no longer counts | edit → "−" (→ choose the goal if several) (2–3), undo available |
+| Publish results | swipe | swipe (a second publish is refused) |
+| Reopen published results | 1 tap, no confirmation | 1 tap + informed swipe-confirm (or "תיקון תוצאות" without reopening) |
+
+One-handed use: all live actions are in the lower half of the card at ≥ 44 px; the only confirmations during play are deleting a whole game; mistakes are undone, not prevented.
+
+**Migration 023** (`db/migrations/023_live_results.sql`, applied to the test database only): `goal_events.unknown_scorer` (+ CHECK now `own_goal OR unknown_scorer OR scorer_id IS NOT NULL`), `goal_events.created_at` (goal order), `game_results.ended_at`, `matches.results_published_at` (back-filled for published rounds from the audit log). Rollback refuses while unknown-scorer goals exist.
+
+### Migration 023 — verification on a copy of production (2026-12-07)
+
+Same procedure as 019–022 (read-only `pg_dump -Fc`, temporary database from `template0`, 019 → 022 first, copy and dump deleted afterwards; production untouched).
+- **Existing data:** 315 goal records (25 own goals, 0 without a scorer), 190 games, 12 published rounds. **Every production game's score already equals its goal records** (0 mismatches) — no "goals without a record" exist today. The CHECK swap validates against all rows (none violate it).
+- **Publish dates:** 2 published rounds get their real publish time from the activity log; 10 demo rounds were published without a logged status change and keep **no date** (no invented timestamp — first version used `now()`, changed after this check). Reopening such a round later still marks it "awaiting republication".
+- **Time:** ≈ 6 ms in total (column adds 0.2–1.1 ms each, the publish-date update 3 ms). `goal_events.created_at` uses a constant default (no rewrite in PostgreSQL ≥ 11).
+- **Repeat run:** no-op. **Rollback:** removes the 4 columns and restores the old CHECK; a **second rollback is a no-op** (first version failed here — the guard query referenced the dropped column; fixed with dynamic SQL); **re-apply** restores them. With an unknown-scorer goal present the rollback **refuses** and changes nothing.
+- **Locks:** with another session holding a lock on `goal_events`, 023 waited 3.0 s, failed with "lock timeout" and left nothing behind; applied after release. Apply in a quiet minute (no live game), `lock_timeout` set, after `pg_dump -Fc`.
+- **Order for deploy:** 019 → 020 → 021 → 022 → 023, then the API (the new API needs 023's columns).
+
+### Batch 6 tests and results
+
+**New tests:** `r06-live-results.spec.js` (14): LIVE layout at 320/360/375/390/430 px night + 320/390 day with long names (no sideways scroll, nothing clipped, score + goal buttons above the bar, targets ≥ 44 px) and with two active pitches; start / end / reopen / same teams again / stale phone (ended and older game; UI moves to the new game); live goals with scorer + assist, unknown scorer, own goal and the resulting player statistics; removal + undo (score, scorer, assist, penalty winner restored; two undos at once → once; outdated undo refused; another admin's goal kept); undo with no network answer (offered again, retry restores once); concurrency (two admins kick off → one game; two goals at once; retried goal and kick-off recorded once; end vs goal; correction vs goal; activity log); admin corrections (+ with scorer / unknown / own goal, scorer correction moves statistics, − with undo, classic score field refused, team change with goals refused, stale edit refused, old game without records: backfill and lowering); historical edits vs the live game, typed games before the live game, published corrections visible to players at once and logged; publish once, reopen refused without confirmation, informed UI confirmation, keep, confirmed reopen keeps games/goals, "awaiting republication", republish logged; last published table during the next round (bootstrap + Table tab); assistants (start, score, remove/undo, end, correct, publish, log); deleting a game (in-app confirm, cancel keeps, snapshot in the log); refresh and network drop. `r06b-sounds.spec.js` (A1-06). `u06-live-ux.spec.js` (before/after measurement). Every significant operation is checked in the test database.
+
+**Test adaptations (approved behaviour or layout changed — nothing weakened):** a05 / baseline 06 unchanged after restoring the original "משחק חדש" label for the in-game button (I had renamed it; restored rather than adapting the tests). a06: "+" now asks who scored → the audit picks "לא ידוע"; the reopen confirmation is completed with its swipe (its N-F01 detector — a confirmation mentioning "לפתוח/לחזור/בטוח" — is unchanged and now passes). Baseline 06: goal deletion raises its finding only if no undo is offered; game deletion accepts the in-app confirmation (finding only for a native dialog) and still checks nothing was deleted; the clock is found by its accessible name ("שעון משחק", role timer) since the compact clock has no title row. Baseline 07: a typed game is found by id (it goes before a game still being played, by design); "+" in the editor asks who scored (saved at once, no "שמירה").
+
+**Bugs found by the new tests and fixed before commit:** undo was always refused (the "removed again later?" check compared a JavaScript timestamp without microseconds, so a removal looked later than itself — now compared in the database); at 320 px the live page scrolled sideways (a goal row with a long name set the list's minimum width) and the clock took three rows; with two pitches the goal buttons were half under the navigation bar at 320×568 (switcher moved into the card); migration 023's rollback failed on a second run; the publish-date back-fill invented dates.
+
+**Results (2026-12-07, final runs on the committed code):** audit 2 **130/135** — r01–r05b 67/67, **r06 14/14, r06b 1/1**, u05/u06 4/4, and the original audit now passes N-F01/F02/F03 (a06) and the stale-screen check (a05); business-state checks **621/627**; baseline **97/99 → 99/99** (the two Live-overflow failures at 320/375 px, A1-03, are gone). The 5 audit failures are all Batch 7 / deferred or environmental: a11 ×4 (tablet/desktop layout N-K01 — deferred; day-theme sheet contrast A1-07 — Batch 7), WebKit (blocked on this host). The 6 failing state checks are the same a11 items. The Batch 5 follow-up commit was verified on its own in a separate worktree (a01 + r05 + r05b 17/17; baseline 01/02/08/09 37/37).
+
+**Known limitations:** push cannot be verified end-to-end here (no push keys in tests); the classic app shows "כובש לא ידוע" for unknown goals but has no unknown option and can't type a new score (sent to /next/); goal removal can be undone for 15 minutes on the server (the bar shows 8 s); a game's teams can't be changed while it has goals (remove the goals first); WebKit can't run on this host (x-browser); deleting a player still deletes their goal records through the database's existing `ON DELETE CASCADE` (pre-existing; out of scope — the score of such games would then exceed their records and show "בלי רישום").
+
 ## Batch 5 follow-up (decisions of 2026-12-07, third round)
 
 **Decisions (approved):**
@@ -385,23 +460,17 @@ Team sizes per pitch after "איזון אוטומטי" (pitch 1 is the senior pi
 
 ## Outstanding decisions (need your approval)
 
-1. **Two credits lost in October 2026** (round "מחזור 3" deleted on 23.10.2026 before deletion restored credits) — restore them by hand? Not changed.
-2. **Senior-pitch flag by assistants.** The D1 matrix doesn't name `is_senior_pitch`; it stays editable by assistants (team building). Make it full-admin only?
-3. **Activity log for assistants.** Assistants can read the activity log (incl. money entries, read-only). Keep, or full admin only?
-4. **Registration stage main action.** During registration the "build teams" swipe is still below the first screen on a phone (registration switches and counts come first). Option: move the switches into the registration chip (as in later stages) to bring it up — a visible change to the registration stage, so not done without you.
+1. **Restore one credit to שי סימקוביץ** (lost with "מחזור 3", see "Lost October credits"). The correction script is ready and verified on a copy (`db/corrections/2026-12-credit-machzor3.sql`); not applied. The 4.12 manual change (2 → 1) may have been a deliberate reconciliation — please confirm before it runs. דור פייבל's credit was already given back by hand on 27.9 — no action proposed.
+2. **Reopening published results by assistants.** Implemented as allowed (D1 puts results and stage changes with assistants), always behind the informed confirmation. Say if un-publishing should be full-admin only.
 
-(Decided 2026-12-07: senior priority — keep registration order, show the conflict; payment-requested cancellations stay with the admin as "ממתין לאישור תשלום"; months without deadline — warn and let the admin set one; queue notices before lineups — consolidated with a delayed push.)
+(Decided 2026-12-07: senior classification full-admin only; assistants' activity log = matchday history, filtered on the server; registration controls in the header. Earlier: senior priority keeps registration order; payment-requested cancellations stay with the admin; months without deadline — warn and let the admin set one; queue notices before lineups — consolidated with a delayed push.)
 
-## Findings by status (52, after Batch 5)
+## Findings by status (52, after Batch 6)
 
 | Status | Count | Findings |
 |---|---|---|
-| Verified (fixed + regression test) | 34 | Batches 1–5 (see table) |
-| Fixed, not covered by a test | 1 | A1-21 |
-| Improved, not fully fixed | 1 | A1-05 |
-| Approved, to implement | 1 | N-F02 (D2, Batch 6) |
-| Pending — Batch 6 (live & results) | 6 | N-F01, N-F03, A1-16, A1-17, A1-03, A1-06 |
-| Pending — Batch 7 (polish, a11y) | 8 | A1-07, A1-08, A1-09, A1-18, A1-19, A1-20, A1-24, A1-10 |
+| Verified (fixed + regression test) | 43 | Batches 1–6 (see table) |
+| Pending — Batch 7 (polish, a11y) | 8 | A1-07, A1-08, A1-09, A1-18 (clock −/+ now named; results-form steppers remain), A1-19, A1-20, A1-24, A1-10 |
 | Deferred | 1 | N-K01 (no desktop redesign) |
 
 ## D1 — permission matrix (approved 2026-12-06; implemented in Batch 5)
@@ -424,6 +493,10 @@ Before Batch 4 every `/api/admin/*` endpoint accepted `admin` and `stats_admin` 
 | Teams | `PATCH /teams/:id`, `POST /teams/:id/players`, `/swap-players`, `/autobalance` | A | A |
 | Results | `POST /pitches/:id/games`, `PATCH/DELETE /games/:id`, goals, `/standouts` | A | A |
 | Player ratings, notes | `PATCH /players/:id` (`attack`, `defense`, `fitness`), notes GET/POST | A | A |
+| Senior-pitch classification | `PATCH /players/:id` (`is_senior_pitch`) | A | **F** (decided 2026-12-07) |
+| Activity log | `GET /activity` | A (everything) | **A: matchday history only (server-filtered, no amounts); F: everything** (decided 2026-12-07) |
+| Live games and results corrections (Batch 6) | `/pitches/:id/games/:id/end|reopen`, goal remove/restore, `/admin/games/:id/goals…`, `/unrecorded/remove` | — | A |
+| Un-publish results | `PATCH /matches/:id` (`status` from published) | A, one tap | A, with `confirmReopenResults` (informed confirmation) |
 | Approve / reject join requests | `PATCH /players/:id` (`status` pending → active/blocked) | A | A |
 | Player identity, role, other status changes, membership, credits | `PATCH /players/:id` (`full_name`, `phone`, `role`, `status` otherwise, `is_monthly_member`, `credits`) | A (role change already blocked for self) | F |
 | Delete player | `DELETE /players/:id` | A | F |
@@ -437,4 +510,4 @@ Enforcement (implemented): `requireFinancialAdmin` / `requireFullAdminOnly` per 
 
 Assistants creating a round get the club's current price (the latest round's; 39 if none) — the create form shows it read-only.
 
-Kept as before and **not decided by the matrix** (ambiguous, so unchanged): the senior-pitch flag (`is_senior_pitch`) stays editable by assistants (team-building); assistants may read the activity log. Tell me if either should be full-admin only.
+Decided 2026-12-07 (Batch 5 follow-up): the senior-pitch classification (`is_senior_pitch`) is **F** (assistants still place players per round — A); the activity log is **A for the matchday history only** (filtered on the server; money, credits, refunds, subscriptions, roles/players, settings, logins and amounts are F). Batch 6 endpoints: live game end/reopen, goal removal/undo, admin goal add/correct/remove/undo, unrecorded-goal removal, game edit/delete = **A** (results); publishing results = A; un-publishing = A behind an informed confirmation (server: `confirmReopenResults`).

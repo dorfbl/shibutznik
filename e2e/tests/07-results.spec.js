@@ -23,7 +23,8 @@ test("results sheet: live-recorded games and a live table", async ({ page }) => 
 
 test("add a game manually: teams, steppers, tie decided on penalties", async ({ page }) => {
   const s = await openResults(page);
-  const before = (await activeMatch()).games.length;
+  const beforeGames = (await activeMatch()).games;
+  const before = beforeGames.length;
   await s.locator(".seg button", { hasText: "הוספת משחק" }).click();
   const b = await activeMatch();
   const [A, B] = b.pitches[0].teams;
@@ -42,7 +43,9 @@ test("add a game manually: teams, steppers, tie decided on penalties", async ({ 
   await page.waitForTimeout(1200);
   const after = await activeMatch();
   expect(after.games.length).toBe(before + 1);
-  const g = after.games.at(-1);
+  // Since Batch 6 a typed game goes in before a game still being played live,
+  // so it isn't necessarily the last one: find it by id.
+  const g = after.games.find((x) => !beforeGames.some((y) => y.id === x.id));
   expect(g.penalty_winner_id).toBe(A.id);
   const unlabeled = await sides.nth(0).locator("button:not([aria-label])").count().catch(() => 0);
   finding("Accessibility", "low", "Team pickers in the results form are colour-only",
@@ -55,8 +58,9 @@ test("edit a game's score from the games list", async ({ page }) => {
   const e = page.locator(".sheet", { hasText: "תיקון תוצאה" });
   await expect(e).toBeVisible();
   await e.getByRole("button", { name: "הוספה" }).first().click();
-  await e.getByRole("button", { name: "שמירה" }).click();
-  await toast(page, "עודכן");
+  // Since Batch 6 (D2) "+" asks who scored and saves at once.
+  await page.locator(".sheet", { hasText: "מי הבקיע?" }).getByRole("button", { name: "לא ידוע מי הבקיע" }).click();
+  await toast(page, "השער נוסף");
   await page.waitForTimeout(800);
   const open = await page.locator(".sheet", { hasText: "טבלה חיה" }).count();
   expect.soft(open, "results sheet stays open after editing a game").toBe(1);

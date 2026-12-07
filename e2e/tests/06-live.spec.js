@@ -25,7 +25,8 @@ const goalSheet = (page) => page.locator(".sheet", { hasText: /מי הבקיע\?
 
 test("live tab before any game: clock + 'first game' call to action", async ({ page }) => {
   await openLive(page);
-  await expect(page.getByText("שעון משחק")).toBeVisible();
+  // The compact clock (Batch 6, A1-03) has no title row; it is named for assistive tech.
+  await expect(page.getByRole("timer", { name: "שעון משחק" })).toBeVisible();
   await expect(page.getByText("עוד לא התחיל אף משחק")).toBeVisible();
   await shot(page, "06-live-empty");
 });
@@ -109,7 +110,9 @@ test("deleting a goal recomputes the score and clears the shoot-out", async ({ p
   const g = await games();
   expect(g.goals.length).toBe(before - 1);
   expect(g.games.at(-1).penalty_winner_id).toBeNull();
-  finding("Live", "medium", "Deleting a goal has no confirmation or undo",
+  // Since Batch 6 (A1-16) the removal can be undone; the finding is raised only if it can't.
+  const undo = await page.locator("#undo-bar").getByRole("button", { name: "ביטול" }).isVisible().catch(() => false);
+  if (!undo) finding("Live", "medium", "Deleting a goal has no confirmation or undo",
     "The small trash icon next to each goal deletes immediately. On a phone at the pitch side an accidental tap silently changes the score (and clears a penalty winner).");
 });
 
@@ -131,15 +134,18 @@ test("start game 2 — previous game listed with its result", async ({ page }) =
   await shot(page, "06-game2");
 });
 
-test("deleting a game uses the browser's native confirm()", async ({ page }) => {
+test("deleting a game asks for confirmation (in-app since Batch 6, A1-17); declining keeps it", async ({ page }) => {
   await openLive(page);
   let dialog = null;
   page.once("dialog", async (d) => { dialog = d.message(); await d.dismiss(); });
   await page.getByRole("button", { name: "מחיקת משחק" }).click();
+  const inApp = page.locator(".sheet", { hasText: /למחוק את משחק/ });
+  const asked = await inApp.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false);
+  if (asked) await inApp.getByRole("button", { name: "השארה" }).click();
   await page.waitForTimeout(500);
-  expect(dialog).toContain("למחוק את המשחק");
+  expect(asked || Boolean(dialog), "deleting a game must ask first").toBe(true);
   expect((await games()).games.length).toBe(2);
-  finding("Live", "low", "'Delete game' uses the native browser confirm()",
+  if (dialog) finding("Live", "low", "'Delete game' uses the native browser confirm()",
     "Everywhere else confirmations are in-app bottom sheets with swipe; here a grey system dialog (with the site URL) pops up. Inconsistent and looks broken inside an installed PWA.");
 });
 

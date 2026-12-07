@@ -10,11 +10,28 @@ import { displayDate, shortDate } from "../lib/format.js";
 export function StatsScreen() {
   const { data } = useApp();
   const [fixtureId, setFixtureId] = useState(null);
-  const bundle = data.activeMatch;
+  const active = data.activeMatch;
+  // N-F03: while the next round is being prepared or played, the table of
+  // the last PUBLISHED round stays here, labelled with its round and date.
+  const shown = active && statsVisible(active.match.status) ? active : data.lastPublished;
+  const pending = active && !statsVisible(active.match.status) ? active.match : null;
   return (
     <div className="screen">
-      {bundle && statsVisible(bundle.match.status)
-        ? <FixtureStats bundle={bundle} me={data.user.id} />
+      {shown && (
+        <div className="row" id="table-of" style={{ gap: 8, flexWrap: "wrap", rowGap: 6 }}>
+          <span className="chip volt">רשמי · פורסם</span>
+          <b>{shown.match.title || "מחזור"} · {displayDate(shown.match.match_date)}</b>
+        </div>
+      )}
+      {pending && shown && (
+        <div className="muted small" id="next-results-note">
+          {pending.status === "teams_published" ? "המחזור הנוכחי משוחק עכשיו — התוצאות שלו (זמניות) בלייב, והטבלה תתעדכן כשהמנהל יפרסם."
+            : pending.status === "finished" ? "התוצאות של המחזור האחרון עוד לא פורסמו — עד אז מוצגת הטבלה הקודמת."
+              : `המחזור הבא (${displayDate(pending.match_date)}) עוד לא שוחק.`}
+        </div>
+      )}
+      {shown
+        ? <FixtureStats bundle={shown} me={data.user.id} />
         : (
           <Reveal className="slab">
             <Empty icon={<Lock size={28} />} title="התוצאות עוד לא פורסמו" text="הטבלה, הכובשים והמצטיינים יופיעו כאן אחרי שהמנהל יפרסם" />

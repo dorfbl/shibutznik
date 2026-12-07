@@ -126,7 +126,9 @@ CREATE TABLE matches (
   previous_starts_at TIME,
   previous_location TEXT,
   rescheduled_at TIMESTAMPTZ,
-  reconfirm_deadline TIMESTAMPTZ
+  reconfirm_deadline TIMESTAMPTZ,
+  -- When the results were last published; kept on reopen (see 023).
+  results_published_at TIMESTAMPTZ
 );
 
 CREATE TABLE registrations (
@@ -190,7 +192,9 @@ CREATE TABLE game_results (
   -- A drawn game decided on penalties: the shoot-out winner (see 018).
   penalty_winner_id UUID REFERENCES teams(id) ON DELETE SET NULL,
   -- Idempotency key from the live screen (see 019).
-  client_key TEXT
+  client_key TEXT,
+  -- Ended on the live screen / entered complete (see 023).
+  ended_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX game_results_pitch_client_key ON game_results (pitch_id, client_key) WHERE client_key IS NOT NULL;
 
@@ -205,9 +209,12 @@ CREATE TABLE goal_events (
   -- team_id is who the goal is CREDITED to (for an own goal, the side that
   -- benefits from it).
   own_goal BOOLEAN NOT NULL DEFAULT false,
+  -- Scorer not known (D2, see 023): counts for the score, no player's stats.
+  unknown_scorer BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   -- Idempotency key from the live screen (see 019).
   client_key TEXT,
-  CONSTRAINT goal_events_scorer_unless_own_goal CHECK (own_goal OR scorer_id IS NOT NULL)
+  CONSTRAINT goal_events_scorer_unless_own_goal CHECK (own_goal OR unknown_scorer OR scorer_id IS NOT NULL)
 );
 CREATE UNIQUE INDEX goal_events_game_client_key ON goal_events (game_id, client_key) WHERE client_key IS NOT NULL;
 

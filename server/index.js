@@ -339,6 +339,21 @@ async function resolveNotificationAudience(orgId, audienceType, params = {}) {
   return [];
 }
 
+// A goal recorded with "scorer unknown" (D2) is named as such everywhere —
+// including the classic app — and never counts for any player.
+const SCORER_NAME_SQL = "CASE WHEN ge.unknown_scorer THEN 'כובש לא ידוע' ELSE scorer.full_name END";
+
+// The last round whose results were published (N-F03): the Table tab keeps
+// showing it while the next round is being prepared or played.
+async function getLastPublishedMatch(orgId) {
+  const { rows } = await query(
+    `SELECT * FROM matches WHERE org_id = $1 AND status = 'stats_published'
+     ORDER BY match_date DESC, starts_at DESC LIMIT 1`,
+    [orgId]
+  );
+  return rows[0] || null;
+}
+
 async function getActiveMatch(orgId) {
   const { rows } = await query(
     `SELECT * FROM matches
@@ -400,7 +415,7 @@ async function getMatchBundle(matchId, includeRatings = false, orgId = null, vie
       [matchId, orgId]
     ),
     query(
-      `SELECT ge.*, scorer.full_name AS scorer_name, assist.full_name AS assist_name
+      `SELECT ge.*, ${SCORER_NAME_SQL} AS scorer_name, assist.full_name AS assist_name
        FROM goal_events ge
        LEFT JOIN players scorer ON scorer.id = ge.scorer_id
        LEFT JOIN players assist ON assist.id = ge.assist_id
@@ -408,7 +423,8 @@ async function getMatchBundle(matchId, includeRatings = false, orgId = null, vie
          SELECT gr.id FROM game_results gr
          JOIN pitches p ON p.id = gr.pitch_id
          WHERE p.match_id = $1
-       ) AND ($2::uuid IS NULL OR ge.org_id = $2)`,
+       ) AND ($2::uuid IS NULL OR ge.org_id = $2)
+       ORDER BY ge.created_at, ge.id`,
       [matchId, orgId]
     ),
     query(
@@ -702,6 +718,8 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
     )
   ]);
   const bundle = activeMatch ? await getMatchBundle(activeMatch.id, false, orgId, user.id) : null;
+  const lastPublishedMatch = activeMatch && activeMatch.status !== "stats_published" ? await getLastPublishedMatch(orgId) : null;
+  const lastPublished = lastPublishedMatch ? await getMatchBundle(lastPublishedMatch.id, false, orgId, user.id) : null;
   let subscription = null;
   if (openSubscription.rows[0]) {
     const sub = openSubscription.rows[0];
@@ -782,6 +800,7 @@ app.get("/api/bootstrap", asyncRoute(async (_req, res) => {
     players: players.rows,
     settings: settingsMap,
     activeMatch: bundle,
+    lastPublished,
     subscription,
     notifications,
     payment
@@ -2643,8 +2662,19 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
         if (changed.length) return { status: 409, changed, current: Object.fromEntries(changed.map((key) => [key, current[0][key]])) };
       }
     }
+    // Un-publishing results (N-F01) takes an explicit, informed confirmation:
+    // players lose this round's table until it is published again. Nothing
+    // is deleted — games, goals and standouts stay as they are.
+    if (before[0].status === "stats_published" && status && status !== "stats_published" && req.body.confirmReopenResults !== true) {
+      return { status: 428 };
+    }
     const { rows } = await client.query(
       `UPDATE matches SET
+        -- Set on publishing. Reopening a round published before this was
+        -- recorded keeps a mark that it had been published (the reopen time).
+        results_published_at = CASE WHEN $6::match_status = 'stats_published' AND status <> 'stats_published' THEN now()
+          WHEN status = 'stats_published' AND $6::match_status IS NOT NULL AND $6::match_status <> 'stats_published' THEN COALESCE(results_published_at, now())
+          ELSE results_published_at END,
         title = COALESCE($2, title),
         match_date = COALESCE($3, match_date),
         starts_at = COALESCE($4, starts_at),
@@ -2676,6 +2706,12 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
     return { status: 200, before, rows, pushes };
   });
   if (outcome.status === 404) return res.status(404).json({ error: "משחק לא נמצא" });
+  if (outcome.status === 428) {
+    return res.status(428).json({
+      error: "התוצאות כבר פורסמו. פתיחה מחדש מסתירה מהשחקנים את הטבלה של המחזור עד פרסום מחדש — זה נעשה באפליקציה החדשה, עם אישור",
+      code: "confirm_reopen_results", nextUrl: NEXT_APP_URL
+    });
+  }
   if (outcome.status === 409) {
     return res.status(409).json({
       error: "מנהל אחר עדכן את המחזור בינתיים — השינוי שלך לא נשמר. המסך התעדכן, בדקו ונסו שוב",
@@ -2692,6 +2728,21 @@ app.patch("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
      VALUES ($1, $5, 'admin_update_match', 'match', $2, $3, $4)`,
     [orgId, matchId, JSON.stringify(before[0]), JSON.stringify(rows[0]), req.user.id]
   );
+  // Publishing and un-publishing results get their own readable entries.
+  const resultsMove = before[0].status !== "stats_published" && rows[0].status === "stats_published" ? "admin_publish_results"
+    : before[0].status === "stats_published" && rows[0].status !== "stats_published" ? "admin_reopen_results" : null;
+  if (resultsMove) {
+    const { rows: counts } = await query(
+      `SELECT COUNT(DISTINCT g.id)::int AS games, COUNT(ge.id)::int AS goals FROM game_results g
+       JOIN pitches p ON p.id = g.pitch_id LEFT JOIN goal_events ge ON ge.game_id = g.id WHERE p.match_id = $1`,
+      [matchId]
+    );
+    await query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, $3, 'match', $4, $5)`,
+      [orgId, req.user.id, resultsMove, matchId, JSON.stringify({ matchId, to: rows[0].status, games: counts[0].games, goals: counts[0].goals, republish: resultsMove === "admin_publish_results" && Boolean(before[0].results_published_at) })]
+    );
+  }
   res.json(await getMatchBundle(matchId, true, orgId));
 }));
 
@@ -3840,150 +3891,269 @@ app.post("/api/admin/matches/:matchId/place-bench", asyncRoute(async (req, res) 
   res.json({ ...(await getMatchBundle(matchId, true, orgId)), balance: { placed: outcome.placed, bench: outcome.bench } });
 }));
 
+// Admin: a whole game typed in after the fact (or back-filled during the
+// round). Every goal on the scoreline gets a record (D2): a row without a
+// scorer becomes "scorer unknown", never a player. Typed games are complete
+// (ended). If a live game is in progress on the pitch, the typed game goes
+// in before it, so the phones keep recording into the game being played.
 app.post("/api/admin/pitches/:pitchId/games", asyncRoute(async (req, res) => {
   const { pitchId } = req.params;
   const { teamAId, teamBId, teamAGoals, teamBGoals, endedBy, events, penaltyWinnerId } = req.body;
   const orgId = req.user.org_id;
-  if (penaltyWinnerId && Number(teamAGoals || 0) !== Number(teamBGoals || 0)) {
+  const goalsA = Math.max(0, Math.trunc(Number(teamAGoals || 0)));
+  const goalsB = Math.max(0, Math.trunc(Number(teamBGoals || 0)));
+  if (!teamAId || !teamBId || teamAId === teamBId) return res.status(400).json({ error: "יש לבחור שתי קבוצות שונות" });
+  if (penaltyWinnerId && goalsA !== goalsB) {
     return res.status(400).json({ error: "הכרעה בפנדלים אפשרית רק בתיקו" });
   }
   if (penaltyWinnerId && ![teamAId, teamBId].includes(penaltyWinnerId)) {
     return res.status(400).json({ error: "המנצחת בפנדלים חייבת להיות אחת משתי הקבוצות" });
   }
-  const { rows: pitchRows } = await query("SELECT 1 FROM pitches WHERE id = $1 AND org_id = $2", [pitchId, orgId]);
+  const { rows: pitchRows } = await query("SELECT match_id FROM pitches WHERE id = $1 AND org_id = $2", [pitchId, orgId]);
   if (!pitchRows[0]) return res.status(404).json({ error: "מגרש לא נמצא" });
-  const game = await withClient(async (client) => {
-    // Serialise with live recording on the same pitch so sort_order stays unique.
+  const { rows: teamRows } = await query("SELECT id FROM teams WHERE pitch_id = $1 AND id = ANY($2::uuid[])", [pitchId, [teamAId, teamBId]]);
+  if (teamRows.length !== 2) return res.status(400).json({ error: "הקבוצות חייבות להיות מהמגרש הזה" });
+  const listed = (Array.isArray(events) ? events : []).filter((e) => e && [teamAId, teamBId].includes(e.teamId));
+  const perSide = { [teamAId]: [], [teamBId]: [] };
+  for (const e of listed) perSide[e.teamId].push(e);
+  if (perSide[teamAId].length > goalsA || perSide[teamBId].length > goalsB) {
+    return res.status(400).json({ error: "יש יותר כובשים מאשר שערים בתוצאה" });
+  }
+  const outcome = await withClient(async (client) => {
     await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
-    const { rows } = await client.query(
-      `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, team_a_goals, team_b_goals, ended_by, sort_order, penalty_winner_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1, $8)
-       RETURNING *`,
-      [orgId, pitchId, teamAId, teamBId, Number(teamAGoals || 0), Number(teamBGoals || 0), endedBy || "time", penaltyWinnerId || null]
-    );
-    for (const event of events || []) {
-      // An own goal needs only the team it counts for; any other goal a scorer.
-      if (!event.teamId || (!event.ownGoal && !event.scorerId)) continue;
-      await client.query(
-        `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
-         VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6)`,
-        [orgId, rows[0].id, event.ownGoal ? null : event.scorerId, event.ownGoal ? "" : (event.assistId || ""), event.teamId, Boolean(event.ownGoal)]
-      );
+    const clientKey = typeof req.body.clientKey === "string" && req.body.clientKey ? req.body.clientKey.slice(0, 80) : null;
+    if (clientKey) {
+      const { rows: same } = await client.query("SELECT * FROM game_results WHERE pitch_id = $1 AND client_key = $2", [pitchId, clientKey]);
+      if (same[0]) return { game: same[0], existing: true };
     }
-    return rows[0];
+    const { rows: latest } = await client.query("SELECT * FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
+    const live = latest[0] && !latest[0].ended_at && ["teams_published"].includes((await client.query("SELECT status FROM matches WHERE id = $1", [pitchRows[0].match_id])).rows[0].status);
+    let sortOrder;
+    if (live) {
+      sortOrder = latest[0].sort_order;
+      await client.query("UPDATE game_results SET sort_order = sort_order + 1 WHERE id = $1", [latest[0].id]);
+    } else {
+      sortOrder = (latest[0]?.sort_order || 0) + 1;
+    }
+    const { rows } = await client.query(
+      `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, team_a_goals, team_b_goals, ended_by, sort_order, penalty_winner_id, ended_at, client_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10)
+       RETURNING *`,
+      [orgId, pitchId, teamAId, teamBId, goalsA, goalsB, endedBy || "time", sortOrder, penaltyWinnerId || null, clientKey]
+    );
+    let unknownCount = 0;
+    for (const [teamId, total] of [[teamAId, goalsA], [teamBId, goalsB]]) {
+      for (let i = 0; i < total; i += 1) {
+        const e = perSide[teamId][i] || {};
+        const own = Boolean(e.ownGoal);
+        const unknown = !own && !e.scorerId;
+        if (unknown) unknownCount += 1;
+        await client.query(
+          `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal, unknown_scorer, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now() + ($8 || ' milliseconds')::interval)`,
+          [orgId, rows[0].id, own || unknown ? null : e.scorerId, own || unknown || !e.assistId || e.assistId === e.scorerId ? null : e.assistId, teamId, own, unknown, String(i)]
+        );
+      }
+    }
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'stats_add_game', 'game', $3, $4)`,
+      [orgId, req.user.id, rows[0].id, JSON.stringify({ ...rows[0], matchId: pitchRows[0].match_id, unknownScorers: unknownCount, beforeLiveGame: Boolean(live) })]
+    );
+    return { game: rows[0] };
   });
-  const matchId = await matchIdForPitch(pitchId);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, $4, 'stats_add_game', 'game', $2, $3)`,
-    [orgId, game.id, JSON.stringify(game), req.user.id]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+  res.json(await getMatchBundle(pitchRows[0].match_id, true, orgId));
 }));
 
 // Edit an already-recorded game: which teams played (a wrong pairing typed
-// at entry) and/or the scoreline itself. Goal events are managed separately
-// below — same "type the score, backfill who scored" split as creation, so
-// editing the score never requires the events to add up to it.
+// at entry), how it ended, the shoot-out winner. The score itself changes
+// only through its goals (D2) — a request that changes it is refused with a
+// pointer to /next/ (the classic app's score field). `expect` (the values
+// the editor saw) refuses a stale save instead of overwriting another admin.
 app.patch("/api/admin/games/:gameId", asyncRoute(async (req, res) => {
   const { gameId } = req.params;
   const { teamAId, teamBId, teamAGoals, teamBGoals, endedBy, penaltyWinnerId } = req.body;
   const orgId = req.user.org_id;
-  const { rows: before } = await query("SELECT * FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
-  if (!before[0]) return res.status(404).json({ error: "משחק לא נמצא" });
-  const nextTeamAId = teamAId || before[0].team_a_id;
-  const nextTeamBId = teamBId || before[0].team_b_id;
-  if (nextTeamAId === nextTeamBId) return res.status(400).json({ error: "יש לבחור שתי קבוצות שונות" });
-  if (teamAId || teamBId) {
-    const { rows: teamRows } = await query(
-      "SELECT id FROM teams WHERE pitch_id = $1 AND id = ANY($2::uuid[])",
-      [before[0].pitch_id, [nextTeamAId, nextTeamBId]]
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 404, error: "משחק לא נמצא" };
+    const before = locked.game;
+    const scoreChange = (teamAGoals !== undefined && teamAGoals !== null && Number(teamAGoals) !== before.team_a_goals)
+      || (teamBGoals !== undefined && teamBGoals !== null && Number(teamBGoals) !== before.team_b_goals);
+    if (scoreChange) {
+      return { status: 428, error: "שינוי תוצאה נעשה דרך השערים (מי הבקיע / מה למחוק), כדי שהכובשים והתוצאה יתאימו — באפליקציה החדשה", code: "score_by_goals", nextUrl: NEXT_APP_URL };
+    }
+    const expect = req.body.expect && typeof req.body.expect === "object" ? req.body.expect : null;
+    if (expect) {
+      const cur = { teamAId: before.team_a_id, teamBId: before.team_b_id, endedBy: before.ended_by, penaltyWinnerId: before.penalty_winner_id, teamAGoals: before.team_a_goals, teamBGoals: before.team_b_goals };
+      const changed = Object.keys(expect).filter((k) => k in cur && String(cur[k] ?? "") !== String(expect[k] ?? ""));
+      if (changed.length) return { status: 409, error: "המשחק עודכן בינתיים ממכשיר אחר — המסך התעדכן, בדקו ונסו שוב", code: "conflict" };
+    }
+    const nextTeamAId = teamAId || before.team_a_id;
+    const nextTeamBId = teamBId || before.team_b_id;
+    if (nextTeamAId === nextTeamBId) return { status: 400, error: "יש לבחור שתי קבוצות שונות" };
+    if (nextTeamAId !== before.team_a_id || nextTeamBId !== before.team_b_id) {
+      const { rows: teamRows } = await client.query("SELECT id FROM teams WHERE pitch_id = $1 AND id = ANY($2::uuid[])", [before.pitch_id, [nextTeamAId, nextTeamBId]]);
+      if (teamRows.length !== 2) return { status: 400, error: "הקבוצות חייבות להיות מהמגרש הזה" };
+      const { rows: goals } = await client.query("SELECT COUNT(*)::int AS n FROM goal_events WHERE game_id = $1", [gameId]);
+      if (goals[0].n) return { status: 409, error: "למשחק יש שערים רשומים לקבוצות האלה — כדי להחליף קבוצות, מחקו קודם את השערים", code: "has_goals" };
+    }
+    const { rows } = await client.query(
+      `UPDATE game_results SET team_a_id = $2, team_b_id = $3, ended_by = COALESCE($4, ended_by), penalty_winner_id = $5
+       WHERE id = $1 RETURNING *`,
+      [gameId, nextTeamAId, nextTeamBId, ["time", "two_goals"].includes(endedBy) ? endedBy : null,
+        resolvePenaltyWinner(penaltyWinnerId, before.penalty_winner_id, nextTeamAId, nextTeamBId, before.team_a_goals, before.team_b_goals)]
     );
-    if (teamRows.length !== 2) return res.status(400).json({ error: "הקבוצות חייבות להיות מהמגרש הזה" });
-  }
-  const { rows } = await query(
-    `UPDATE game_results SET
-      team_a_id = $2,
-      team_b_id = $3,
-      team_a_goals = COALESCE($4, team_a_goals),
-      team_b_goals = COALESCE($5, team_b_goals),
-      ended_by = COALESCE($6, ended_by),
-      penalty_winner_id = $8
-     WHERE id = $1 AND org_id = $7
-     RETURNING *`,
-    [
-      gameId, nextTeamAId, nextTeamBId,
-      teamAGoals === undefined || teamAGoals === null ? null : Number(teamAGoals),
-      teamBGoals === undefined || teamBGoals === null ? null : Number(teamBGoals),
-      endedBy || null, orgId,
-      resolvePenaltyWinner(
-        penaltyWinnerId, before[0].penalty_winner_id, nextTeamAId, nextTeamBId,
-        teamAGoals ?? before[0].team_a_goals, teamBGoals ?? before[0].team_b_goals
-      )
-    ]
-  );
-  const matchId = await matchIdForPitch(rows[0].pitch_id);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
-     VALUES ($1, $2, 'admin_update_game', 'game', $3, $4, $5)`,
-    [orgId, req.user.id, gameId, JSON.stringify(before[0]), JSON.stringify(rows[0])]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_update_game', 'game', $3, $4, $5)`,
+      [orgId, req.user.id, gameId, JSON.stringify(before), JSON.stringify({ ...rows[0], matchId: locked.matchId, published: locked.matchStatus === "stats_published" })]
+    );
+    return { status: 200, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, nextUrl: outcome.nextUrl });
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
 }));
 
 app.delete("/api/admin/games/:gameId", asyncRoute(async (req, res) => {
   const { gameId } = req.params;
   const orgId = req.user.org_id;
-  const { rows } = await query("SELECT pitch_id FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
-  if (!rows[0]) return res.status(404).json({ error: "משחק לא נמצא" });
-  const matchId = await matchIdForPitch(rows[0].pitch_id);
-  await query("DELETE FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
-  res.json(await getMatchBundle(matchId, true, orgId));
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return null;
+    await deleteGameLocked(client, { gameId, pitchId: locked.game.pitch_id, orgId, actorId: req.user.id, matchId: locked.matchId });
+    return locked;
+  });
+  if (!outcome) return res.status(404).json({ error: "המשחק כבר נמחק או לא נמצא" });
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
 }));
 
-// Admin backfill of a goal onto an already-recorded game — same shape as the
-// per-event inserts at creation (an explicit teamId, no roster-membership
-// check; the admin is trusted and the scorer may not even be in this bundle
-// e.g. a late lineup correction), just addressable on its own afterwards.
+// Admin: add a goal record to a recorded game (D2).
+//   mode "raise"    — the score goes up by one (the "+" on the score);
+//   mode "backfill" — names one of the game's goals without a record (old
+//                     games typed as a score only); the score doesn't move.
+// Without a mode (the classic app) it backfills while such goals exist and
+// raises otherwise, so the score and the records never drift apart.
+// The scorer may be unknown (counts for no player) or an own goal.
 app.post("/api/admin/games/:gameId/goals", asyncRoute(async (req, res) => {
   const { gameId } = req.params;
   const { scorerId, assistId, teamId, ownGoal } = req.body;
+  const unknown = !ownGoal && req.body.unknown === true;
   const orgId = req.user.org_id;
-  const { rows: gameRows } = await query("SELECT pitch_id FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
-  if (!gameRows[0]) return res.status(404).json({ error: "משחק לא נמצא" });
   if (!teamId) return res.status(400).json({ error: "יש לבחור קבוצה" });
-  if (!ownGoal && !scorerId) return res.status(400).json({ error: "יש לבחור כובש" });
-  if (!ownGoal && assistId && assistId === scorerId) {
+  if (!ownGoal && !unknown && !scorerId) return res.status(400).json({ error: "יש לבחור כובש (או ״לא ידוע״)" });
+  if (!ownGoal && !unknown && assistId && assistId === scorerId) {
     return res.status(400).json({ error: "כובש לא יכול לבשל לעצמו" });
   }
-  const { rows } = await query(
-    `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-    [orgId, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), teamId, Boolean(ownGoal)]
-  );
-  const matchId = await matchIdForPitch(gameRows[0].pitch_id);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
-     VALUES ($1, $2, 'admin_add_goal', 'goal', $3, $4)`,
-    [orgId, req.user.id, rows[0].id, JSON.stringify(rows[0])]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+  const clientKey = typeof req.body.clientKey === "string" && req.body.clientKey ? req.body.clientKey.slice(0, 80) : null;
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 404, error: "המשחק לא נמצא — אולי נמחק" };
+    const { game } = locked;
+    if (![game.team_a_id, game.team_b_id].includes(teamId)) return { status: 400, error: "הקבוצה חייבת להיות אחת משתי הקבוצות במשחק" };
+    if (clientKey) {
+      const { rows: same } = await client.query("SELECT 1 FROM goal_events WHERE game_id = $1 AND client_key = $2", [gameId, clientKey]);
+      if (same[0]) return { status: 200, matchId: locked.matchId };
+    }
+    const gap = sideScore(game, teamId) - (await recordsFor(client, gameId, teamId));
+    const mode = ["raise", "backfill"].includes(req.body.mode) ? req.body.mode : gap > 0 ? "backfill" : "raise";
+    if (mode === "backfill" && gap <= 0) return { status: 409, error: "לקבוצה הזו אין שער בלי כובש — המסך התעדכן", code: "conflict" };
+    const { rows } = await client.query(
+      `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal, unknown_scorer, client_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [orgId, gameId, ownGoal || unknown ? null : scorerId, ownGoal || unknown ? null : (assistId || null), teamId, Boolean(ownGoal), unknown, clientKey]
+    );
+    const updated = mode === "raise" ? await shiftScore(client, gameId, teamId, 1) : game;
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'admin_add_goal', 'goal', $3, $4)`,
+      [orgId, req.user.id, rows[0].id, JSON.stringify({ ...rows[0], matchId: locked.matchId, mode, score: [updated.team_a_goals, updated.team_b_goals], published: locked.matchStatus === "stats_published" })]
+    );
+    return { status: 200, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
 }));
 
+// Admin: correct who scored / assisted (or "unknown" / own goal) on one goal
+// record. The team the goal counts for, and so the score, don't change.
+app.patch("/api/admin/games/:gameId/goals/:goalId", asyncRoute(async (req, res) => {
+  const { gameId, goalId } = req.params;
+  const { scorerId, assistId, ownGoal } = req.body;
+  const unknown = !ownGoal && req.body.unknown === true;
+  const orgId = req.user.org_id;
+  if (!ownGoal && !unknown && !scorerId) return res.status(400).json({ error: "יש לבחור כובש (או ״לא ידוע״)" });
+  if (!ownGoal && !unknown && assistId && assistId === scorerId) return res.status(400).json({ error: "כובש לא יכול לבשל לעצמו" });
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 404, error: "המשחק לא נמצא — אולי נמחק" };
+    const { rows: before } = await client.query("SELECT * FROM goal_events WHERE id = $1 AND game_id = $2", [goalId, gameId]);
+    if (!before[0]) return { status: 409, error: "השער נמחק בינתיים — המסך התעדכן", code: "conflict" };
+    const { rows } = await client.query(
+      "UPDATE goal_events SET scorer_id = $2, assist_id = $3, own_goal = $4, unknown_scorer = $5 WHERE id = $1 RETURNING *",
+      [goalId, ownGoal || unknown ? null : scorerId, ownGoal || unknown ? null : (assistId || null), Boolean(ownGoal), unknown]
+    );
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'goal_updated', 'goal', $3, $4, $5)`,
+      [orgId, req.user.id, goalId, JSON.stringify(before[0]), JSON.stringify({ ...rows[0], matchId: locked.matchId, published: locked.matchStatus === "stats_published" })]
+    );
+    return { status: 200, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
+}));
+
+// Admin: remove a goal record — its side's score goes down by one (D2), with
+// undo (A1-16). Answer = the bundle + { undo: { undoId, goalId, gameId } }.
 app.delete("/api/admin/games/:gameId/goals/:goalId", asyncRoute(async (req, res) => {
   const { gameId, goalId } = req.params;
   const orgId = req.user.org_id;
-  const { rows: gameRows } = await query("SELECT pitch_id FROM game_results WHERE id = $1 AND org_id = $2", [gameId, orgId]);
-  if (!gameRows[0]) return res.status(404).json({ error: "משחק לא נמצא" });
-  const matchId = await matchIdForPitch(gameRows[0].pitch_id);
-  await query("DELETE FROM goal_events WHERE id = $1 AND game_id = $2 AND org_id = $3", [goalId, gameId, orgId]);
-  await query(
-    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id)
-     VALUES ($1, $2, 'admin_remove_goal', 'goal', $3)`,
-    [orgId, req.user.id, goalId]
-  );
-  res.json(await getMatchBundle(matchId, true, orgId));
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 404, error: "המשחק לא נמצא — אולי נמחק" };
+    const r = await removeGoalLocked(client, { game: locked.game, goalId, orgId, actorId: req.user.id, matchId: locked.matchId, via: "admin" });
+    return { ...r, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+  res.json({ ...(await getMatchBundle(outcome.matchId, true, orgId)), undo: outcome.undoId ? { undoId: outcome.undoId, goalId, gameId } : null, alreadyGone: Boolean(outcome.alreadyGone) });
+}));
+
+app.post("/api/admin/games/:gameId/goals/:goalId/restore", asyncRoute(async (req, res) => {
+  const { gameId, goalId } = req.params;
+  const orgId = req.user.org_id;
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 409, error: "המשחק נמחק בינתיים — אין לאן להחזיר את השער" };
+    const r = await restoreGoalLocked(client, { game: locked.game, goalId, undoId: req.body?.undoId, orgId, actorId: req.user.id, matchId: locked.matchId, via: "admin" });
+    return { ...r, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json({ ...(await getMatchBundle(outcome.matchId, true, orgId)), existing: Boolean(outcome.existing) });
+}));
+
+// Admin: lower the score of an old game by one of its goals WITHOUT a record
+// (typed before D2) — the only way a score goes down without removing a record.
+app.post("/api/admin/games/:gameId/unrecorded/remove", asyncRoute(async (req, res) => {
+  const { gameId } = req.params;
+  const { teamId } = req.body;
+  const orgId = req.user.org_id;
+  const outcome = await withClient(async (client) => {
+    const locked = await lockGameForAdmin(client, gameId, orgId);
+    if (!locked) return { status: 404, error: "המשחק לא נמצא — אולי נמחק" };
+    const { game } = locked;
+    if (![game.team_a_id, game.team_b_id].includes(teamId)) return { status: 400, error: "הקבוצה חייבת להיות אחת משתי הקבוצות במשחק" };
+    if (sideScore(game, teamId) - (await recordsFor(client, gameId, teamId)) <= 0) return { status: 409, error: "אין לקבוצה הזו שער בלי רישום — בחרו איזה שער למחוק", code: "conflict" };
+    const updated = await shiftScore(client, gameId, teamId, -1);
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+       VALUES ($1, $2, 'admin_update_game', 'game', $3, $4, $5)`,
+      [orgId, req.user.id, gameId, JSON.stringify(game), JSON.stringify({ ...updated, matchId: locked.matchId, removedUnrecordedGoalFor: teamId })]
+    );
+    return { status: 200, matchId: locked.matchId };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json(await getMatchBundle(outcome.matchId, true, orgId));
 }));
 
 app.post("/api/admin/matches/:matchId/standouts", asyncRoute(async (req, res) => {
@@ -4699,6 +4869,136 @@ app.post("/api/push/unsubscribe", asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
+
+// ---- Goals and games: one set of rules for the live screen and the admin
+// results (D2 / N-F02, A1-16). The score of each side equals its goal
+// records; raising a score adds a record (scorer, unknown scorer or own
+// goal), lowering it removes a chosen record. Games recorded before D2 may
+// carry a score higher than their records ("goals without a record"): those
+// are shown as such and can be named later (backfill) — nothing is invented.
+const UNDO_WINDOW_MS = 15 * 60 * 1000;
+
+// One side's score ±1; a game that is no longer level loses its shoot-out winner.
+async function shiftScore(client, gameId, teamId, delta) {
+  const { rows } = await client.query(
+    `UPDATE game_results SET
+       team_a_goals = GREATEST(0, team_a_goals + CASE WHEN team_a_id = $2 THEN $3::int ELSE 0 END),
+       team_b_goals = GREATEST(0, team_b_goals + CASE WHEN team_b_id = $2 THEN $3::int ELSE 0 END)
+     WHERE id = $1 RETURNING *`,
+    [gameId, teamId, delta]
+  );
+  if (rows[0].penalty_winner_id && rows[0].team_a_goals !== rows[0].team_b_goals) {
+    const { rows: cleared } = await client.query("UPDATE game_results SET penalty_winner_id = NULL WHERE id = $1 RETURNING *", [gameId]);
+    return cleared[0];
+  }
+  return rows[0];
+}
+
+const sideScore = (game, teamId) => (teamId === game.team_a_id ? game.team_a_goals : game.team_b_goals);
+async function recordsFor(client, gameId, teamId) {
+  const { rows } = await client.query("SELECT COUNT(*)::int AS n FROM goal_events WHERE game_id = $1 AND team_id = $2", [gameId, teamId]);
+  return rows[0].n;
+}
+
+// Caller holds the pitch lock and the game row. Removing a record lowers its
+// side's score — unless it was an extra record beyond the score (old data),
+// which then only disappears. The removal keeps everything undo needs.
+async function removeGoalLocked(client, { game, goalId, orgId, actorId, matchId, via }) {
+  const { rows } = await client.query("SELECT * FROM goal_events WHERE id = $1 AND game_id = $2", [goalId, game.id]);
+  const goal = rows[0];
+  if (!goal) return { status: 200, alreadyGone: true, game };
+  const lowered = (await recordsFor(client, game.id, goal.team_id)) <= sideScore(game, goal.team_id);
+  await client.query("DELETE FROM goal_events WHERE id = $1", [goalId]);
+  const updated = lowered ? await shiftScore(client, game.id, goal.team_id, -1) : game;
+  const { rows: audit } = await client.query(
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+     VALUES ($1, $2, 'goal_removed', 'goal', $3, $4, $5) RETURNING id`,
+    [orgId, actorId, goalId,
+      JSON.stringify({ goal, penaltyWinnerId: game.penalty_winner_id, score: [game.team_a_goals, game.team_b_goals] }),
+      JSON.stringify({ matchId, gameId: game.id, lowered, via, score: [updated.team_a_goals, updated.team_b_goals] })]
+  );
+  return { status: 200, game: updated, removed: goal, undoId: audit[0].id };
+}
+
+// Undo of one removal: puts back the same record (same id, scorer, assist,
+// team, time), the score it lowered and the shoot-out winner it cleared (if
+// the game is level again). Exactly once: a second undo finds the goal back
+// (no-op); an undo of an older removal after the goal was removed again is
+// refused. Other changes made meanwhile are left as they are.
+async function restoreGoalLocked(client, { game, goalId, undoId, orgId, actorId, matchId, via }) {
+  if (!undoId || !/^[0-9a-f-]{36}$/.test(String(undoId))) return { status: 400, error: "חסר מזהה לביטול" };
+  const { rows: found } = await client.query(
+    "SELECT * FROM audit_log WHERE id = $1 AND org_id = $2 AND action = 'goal_removed' AND entity_id = $3",
+    [undoId, orgId, goalId]
+  );
+  const removal = found[0];
+  if (!removal) return { status: 404, error: "אין מה לבטל" };
+  const { rows: exists } = await client.query("SELECT 1 FROM goal_events WHERE id = $1", [goalId]);
+  if (exists[0]) return { status: 200, game, existing: true };
+  // Compared inside the database (JS dates drop the microseconds, which
+  // made a removal look "later" than itself).
+  const { rows: later } = await client.query(
+    `SELECT 1 FROM audit_log WHERE org_id = $1 AND action = 'goal_removed' AND entity_id = $2 AND id <> $3
+       AND created_at > (SELECT created_at FROM audit_log WHERE id = $3)`,
+    [orgId, goalId, undoId]
+  );
+  if (later[0]) return { status: 409, error: "השער נמחק שוב מאוחר יותר — המסך התעדכן", code: "conflict" };
+  const { rows: age } = await client.query("SELECT EXTRACT(EPOCH FROM now() - $1::timestamptz) * 1000 AS ms", [removal.created_at]);
+  if (Number(age[0].ms) > UNDO_WINDOW_MS) return { status: 409, error: "עבר יותר מדי זמן לביטול — הוסיפו את השער מחדש", code: "undo_expired" };
+  const goal = removal.before_value.goal;
+  if (goal.game_id !== game.id) return { status: 409, error: "השער שייך למשחק אחר" };
+  const { rows: team } = await client.query("SELECT 1 FROM teams WHERE id = $1 AND id IN ($2, $3)", [goal.team_id, game.team_a_id, game.team_b_id]);
+  if (!team[0]) return { status: 409, error: "הקבוצות במשחק השתנו — הוסיפו את השער מחדש" };
+  await client.query(
+    `INSERT INTO goal_events (id, org_id, game_id, scorer_id, assist_id, team_id, own_goal, unknown_scorer, client_key, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()))
+     ON CONFLICT (id) DO NOTHING`,
+    [goal.id, goal.org_id, goal.game_id, goal.scorer_id, goal.assist_id, goal.team_id, Boolean(goal.own_goal), Boolean(goal.unknown_scorer), goal.client_key, goal.created_at || null]
+  );
+  let updated = removal.after_value?.lowered === false ? game : await shiftScore(client, game.id, goal.team_id, 1);
+  const pen = removal.before_value.penaltyWinnerId;
+  if (pen && !updated.penalty_winner_id && updated.team_a_goals === updated.team_b_goals && [updated.team_a_id, updated.team_b_id].includes(pen)) {
+    const { rows } = await client.query("UPDATE game_results SET penalty_winner_id = $2 WHERE id = $1 RETURNING *", [game.id, pen]);
+    updated = rows[0];
+  }
+  await client.query(
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+     VALUES ($1, $2, 'goal_restored', 'goal', $3, $4)`,
+    [orgId, actorId, goalId, JSON.stringify({ matchId, gameId: game.id, undoId, via, score: [updated.team_a_goals, updated.team_b_goals] })]
+  );
+  return { status: 200, game: updated };
+}
+
+// Caller holds the pitch lock. The game and its goals are kept in the
+// activity log before they go.
+async function deleteGameLocked(client, { gameId, pitchId, orgId, actorId, matchId }) {
+  const { rows } = await client.query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2 AND org_id = $3", [gameId, pitchId, orgId]);
+  if (!rows[0]) return false;
+  const { rows: goals } = await client.query("SELECT * FROM goal_events WHERE game_id = $1 ORDER BY created_at", [gameId]);
+  await client.query("DELETE FROM game_results WHERE id = $1", [gameId]);
+  await client.query(
+    `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
+     VALUES ($1, $2, 'admin_delete_game', 'game', $3, $4, $5)`,
+    [orgId, actorId, gameId, JSON.stringify({ game: rows[0], goals }), JSON.stringify({ matchId, goals: goals.length })]
+  );
+  return true;
+}
+
+// Admin results routes: the game, locked together with its pitch (the same
+// lock the live screen takes), and its round.
+async function lockGameForAdmin(client, gameId, orgId) {
+  const { rows: found } = await client.query(
+    `SELECT g.pitch_id, p.match_id, m.status AS match_status FROM game_results g
+     JOIN pitches p ON p.id = g.pitch_id JOIN matches m ON m.id = p.match_id
+     WHERE g.id = $1 AND g.org_id = $2`,
+    [gameId, orgId]
+  );
+  if (!found[0]) return null;
+  await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [found[0].pitch_id]);
+  const { rows } = await client.query("SELECT * FROM game_results WHERE id = $1 FOR UPDATE", [gameId]);
+  return rows[0] ? { game: rows[0], matchId: found[0].match_id, matchStatus: found[0].match_status } : null;
+}
+
 // ---- Player-recorded results ----
 // A player may record results only for a pitch they are actually on — checked
 // here, not just hidden in the UI, same principle as the results/goals
@@ -4778,11 +5078,12 @@ app.get("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
     ),
     query("SELECT * FROM game_results WHERE pitch_id = $1 ORDER BY sort_order", [pitchId]),
     query(
-      `SELECT ge.*, scorer.full_name AS scorer_name, assist.full_name AS assist_name
+      `SELECT ge.*, ${SCORER_NAME_SQL} AS scorer_name, assist.full_name AS assist_name
        FROM goal_events ge
        LEFT JOIN players scorer ON scorer.id = ge.scorer_id
        LEFT JOIN players assist ON assist.id = ge.assist_id
-       WHERE ge.game_id IN (SELECT id FROM game_results WHERE pitch_id = $1)`,
+       WHERE ge.game_id IN (SELECT id FROM game_results WHERE pitch_id = $1)
+       ORDER BY ge.created_at, ge.id`,
       [pitchId]
     )
   ]);
@@ -4837,6 +5138,8 @@ app.post("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
     );
     const latest = latestRows[0];
     if ((latest?.id || null) !== (req.body.afterGameId || null)) return { status: 409, game: latest || null };
+    // Kicking off the next game ends the previous one.
+    if (latest && !latest.ended_at) await client.query("UPDATE game_results SET ended_at = now() WHERE id = $1", [latest.id]);
     const { rows } = await client.query(
       `INSERT INTO game_results (org_id, pitch_id, team_a_id, team_b_id, sort_order, client_key)
        VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(sort_order) FROM game_results WHERE pitch_id = $2), 0) + 1, $5)
@@ -4856,6 +5159,9 @@ app.post("/api/pitches/:pitchId/games", asyncRoute(async (req, res) => {
   res.status(outcome.status).json({ game: outcome.game, existing: Boolean(outcome.existing) });
 }));
 
+// Deleting a game from the live screen: an in-app confirmation (A1-17) in
+// the client; the server keeps a snapshot of the game and its goals in the
+// activity log, so what was removed stays on record.
 app.delete("/api/pitches/:pitchId/games/:gameId", asyncRoute(async (req, res) => {
   const { pitchId, gameId } = req.params;
   const user = await currentUser(req);
@@ -4863,7 +5169,10 @@ app.delete("/api/pitches/:pitchId/games/:gameId", asyncRoute(async (req, res) =>
   const pitch = await pitchForResultEntry(pitchId, user);
   if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
   if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
-  await query("DELETE FROM game_results WHERE id = $1 AND pitch_id = $2", [gameId, pitchId]);
+  await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    await deleteGameLocked(client, { gameId, pitchId, orgId: user.org_id, actorId: user.id, matchId: pitch.match_id });
+  });
   res.json({ ok: true });
 }));
 
@@ -4901,14 +5210,17 @@ app.patch("/api/pitches/:pitchId/games/:gameId", asyncRoute(async (req, res) => 
 app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res) => {
   const { pitchId, gameId } = req.params;
   const { scorerId, assistId, ownGoal, teamId } = req.body;
+  // D2: a goal whose scorer isn't known still counts for the score (never
+  // for a player's statistics); it names only the team, like an own goal.
+  const unknown = !ownGoal && req.body.unknown === true;
   const user = await currentUser(req);
   if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
   const pitch = await pitchForResultEntry(pitchId, user);
   if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
   if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
-  // An own goal names only the team it counts for (teamId), no scorer.
-  if (ownGoal ? !teamId : !scorerId) {
-    return res.status(400).json({ error: ownGoal ? "יש לבחור קבוצה" : "יש לבחור כובש" });
+  // An own goal / unknown-scorer goal names only the team it counts for.
+  if (ownGoal || unknown ? !teamId : !scorerId) {
+    return res.status(400).json({ error: ownGoal || unknown ? "יש לבחור קבוצה" : "יש לבחור כובש" });
   }
   if (!ownGoal && assistId && assistId === scorerId) {
     return res.status(400).json({ error: "כובש לא יכול לבשל לעצמו" });
@@ -4928,14 +5240,20 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
     return res.status(428).json({ error: OUTDATED_CLIENT_ERROR, code: "client_outdated" });
   }
   const goalKey = typeof req.body.clientKey === "string" && req.body.clientKey ? req.body.clientKey.slice(0, 80) : null;
+  // A goal "in the game being played" must go into the pitch's newest game,
+  // and only while it hasn't been ended (by this or another phone).
   const staleGame = async (db) => {
-    if (!expectLatest) return false;
-    const { rows } = await db.query("SELECT id FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
-    return rows[0]?.id !== gameId;
+    if (!expectLatest) return null;
+    const { rows } = await db.query("SELECT id, ended_at FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
+    if (rows[0]?.id !== gameId) return "stale";
+    return rows[0].ended_at ? "ended" : null;
   };
-  const staleError = { error: "התחיל משחק חדש במגרש מטלפון אחר — השער לא נשמר. המסך התעדכן, נסו שוב", code: "stale_game" };
+  const staleErrors = {
+    stale: { error: "התחיל משחק חדש במגרש מטלפון אחר — השער לא נשמר. המסך התעדכן, נסו שוב", code: "stale_game" },
+    ended: { error: "המשחק הזה כבר הסתיים — השער לא נשמר. אם הוא הסתיים בטעות: ״חזרה למשחק״", code: "game_ended" }
+  };
   let creditedTeamId;
-  if (ownGoal) {
+  if (ownGoal || unknown) {
     if (teamId !== game.team_a_id && teamId !== game.team_b_id) {
       return res.status(400).json({ error: "הקבוצה חייבת להיות אחת משתי הקבוצות במשחק" });
     }
@@ -4960,20 +5278,25 @@ app.post("/api/pitches/:pitchId/games/:gameId/goals", asyncRoute(async (req, res
         return { goal: same[0], updatedGame: current[0], existing: true };
       }
     }
-    if (await staleGame(client)) return null;
+    const stale = await staleGame(client);
+    if (stale) return { stale };
     const { rows: goalRows } = await client.query(
-      `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal, client_key)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO goal_events (org_id, game_id, scorer_id, assist_id, team_id, own_goal, unknown_scorer, client_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
-      [user.org_id, gameId, ownGoal ? null : scorerId, ownGoal ? null : (assistId || null), creditedTeamId, Boolean(ownGoal), goalKey]
+      [user.org_id, gameId, ownGoal || unknown ? null : scorerId, ownGoal || unknown ? null : (assistId || null), creditedTeamId, Boolean(ownGoal), unknown, goalKey]
     );
     const updated = await recomputeGameScore(client, gameId);
     return { goal: goalRows[0], updatedGame: updated };
   });
-  if (!result) return res.status(409).json(staleError);
+  if (result.stale) return res.status(409).json(staleErrors[result.stale]);
   res.status(result.existing ? 200 : 201).json({ goal: result.goal, game: result.updatedGame, existing: Boolean(result.existing) });
 }));
 
+// Removing a goal: the score updates at once and the removal can be undone
+// (A1-16) — the goal, scorer, assist, team and the shoot-out winner it may
+// have cleared are kept with the removal, and "undo" puts back exactly that.
+// A repeated removal (retry, two phones) is a no-op that says so.
 app.delete("/api/pitches/:pitchId/games/:gameId/goals/:goalId", asyncRoute(async (req, res) => {
   const { pitchId, gameId, goalId } = req.params;
   const user = await currentUser(req);
@@ -4981,11 +5304,87 @@ app.delete("/api/pitches/:pitchId/games/:gameId/goals/:goalId", asyncRoute(async
   const pitch = await pitchForResultEntry(pitchId, user);
   if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
   if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
-  const updatedGame = await withClient(async (client) => {
-    await client.query("DELETE FROM goal_events WHERE id = $1 AND game_id = $2", [goalId, gameId]);
-    return recomputeGameScore(client, gameId);
+  const outcome = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    const { rows } = await client.query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2 FOR UPDATE", [gameId, pitchId]);
+    if (!rows[0]) return { status: 404, error: "המשחק לא נמצא — אולי נמחק מטלפון אחר" };
+    return removeGoalLocked(client, { game: rows[0], goalId, orgId: user.org_id, actorId: user.id, matchId: pitch.match_id, via: "live" });
   });
-  res.json({ game: updatedGame });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+  res.json({ game: outcome.game, removed: outcome.removed || null, undoId: outcome.undoId || null, alreadyGone: Boolean(outcome.alreadyGone) });
+}));
+
+app.post("/api/pitches/:pitchId/games/:gameId/goals/:goalId/restore", asyncRoute(async (req, res) => {
+  const { pitchId, gameId, goalId } = req.params;
+  const user = await currentUser(req);
+  if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
+  const pitch = await pitchForResultEntry(pitchId, user);
+  if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
+  if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר — תיקון דרך התוצאות" });
+  const outcome = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    const { rows } = await client.query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2 FOR UPDATE", [gameId, pitchId]);
+    if (!rows[0]) return { status: 409, error: "המשחק נמחק בינתיים — אין לאן להחזיר את השער" };
+    return restoreGoalLocked(client, { game: rows[0], goalId, undoId: req.body?.undoId, orgId: user.org_id, actorId: user.id, matchId: pitch.match_id, via: "live" });
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+  res.json({ game: outcome.game, existing: Boolean(outcome.existing) });
+}));
+
+// Ending a game on the live screen: from then on a goal from any phone that
+// still shows it is refused (409), until someone deliberately reopens it.
+// Starting the next game ends the previous one too. Both idempotent.
+app.post("/api/pitches/:pitchId/games/:gameId/end", asyncRoute(async (req, res) => {
+  const { pitchId, gameId } = req.params;
+  const user = await currentUser(req);
+  if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
+  const pitch = await pitchForResultEntry(pitchId, user);
+  if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
+  if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
+  const endedBy = ["time", "two_goals"].includes(req.body?.endedBy) ? req.body.endedBy : null;
+  const game = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    const { rows: cur } = await client.query("SELECT * FROM game_results WHERE id = $1 AND pitch_id = $2", [gameId, pitchId]);
+    if (!cur[0]) return null;
+    if (cur[0].ended_at) return cur[0];
+    const { rows } = await client.query(
+      "UPDATE game_results SET ended_at = now(), ended_by = COALESCE($2, ended_by) WHERE id = $1 RETURNING *",
+      [gameId, endedBy]
+    );
+    {
+      await client.query(
+        `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+         VALUES ($1, $2, 'game_ended', 'game', $3, $4)`,
+        [user.org_id, user.id, gameId, JSON.stringify({ matchId: pitch.match_id, score: [rows[0].team_a_goals, rows[0].team_b_goals], endedBy: rows[0].ended_by })]
+      );
+    }
+    return rows[0];
+  });
+  if (!game) return res.status(404).json({ error: "המשחק לא נמצא — אולי נמחק מטלפון אחר" });
+  res.json({ game });
+}));
+
+app.post("/api/pitches/:pitchId/games/:gameId/reopen", asyncRoute(async (req, res) => {
+  const { pitchId, gameId } = req.params;
+  const user = await currentUser(req);
+  if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
+  const pitch = await pitchForResultEntry(pitchId, user);
+  if (!pitch) return res.status(403).json({ error: "אין הרשאה לתעד תוצאות למגרש הזה" });
+  if (resultsLockedFor(pitch)) return res.status(403).json({ error: "המשחק הסתיים, ותיעוד התוצאות נסגר" });
+  const outcome = await withClient(async (client) => {
+    await client.query("SELECT id FROM pitches WHERE id = $1 FOR UPDATE", [pitchId]);
+    const { rows: latest } = await client.query("SELECT id FROM game_results WHERE pitch_id = $1 ORDER BY sort_order DESC LIMIT 1", [pitchId]);
+    if (latest[0]?.id !== gameId) return { status: 409, error: "כבר התחיל משחק אחרי המשחק הזה — תיקונים בו נעשים דרך התוצאות" };
+    const { rows } = await client.query("UPDATE game_results SET ended_at = NULL WHERE id = $1 RETURNING *", [gameId]);
+    await client.query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, 'game_reopened', 'game', $3, $4)`,
+      [user.org_id, user.id, gameId, JSON.stringify({ matchId: pitch.match_id })]
+    );
+    return { status: 200, game: rows[0] };
+  });
+  if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+  res.json({ game: outcome.game });
 }));
 
 app.get("/api/players/:playerId/stats", asyncRoute(async (req, res) => {

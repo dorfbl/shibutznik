@@ -11,7 +11,7 @@ import { STAGES, stageIndex, capacityOf, findAssignment } from "../../lib/rules.
 import { dayNum, displayDate, hhmm, monthDay, shekel, shortDate, localPhone } from "../../lib/format.js";
 import { QueueSheet } from "./Queue.jsx";
 import { TeamsSheet } from "./Teams.jsx";
-import { ResultsSheet } from "./Results.jsx";
+import { ResultsSheet, resultsState } from "./Results.jsx";
 import { PlayersPanel } from "./Players.jsx";
 import { ClubPanel } from "./Club.jsx";
 import { PaymentsSheet } from "./Payments.jsx";
@@ -103,7 +103,7 @@ function FixtureStrip({ onNew }) {
 
 /* ─── The stage track ─── */
 function Stages({ bundle, open }) {
-  const { run, celebrate } = useApp();
+  const { run, celebrate, confirm } = useApp();
   const offerPush = useOfferPush();
   const m = bundle.match;
   const idx = stageIndex(m.status);
@@ -112,7 +112,31 @@ function Stages({ bundle, open }) {
   const seats = count(["attending", "payment_pending"]);
   const regClosed = !m.members_can_register && !m.one_timers_can_register;
   // expect: refuse if another admin already moved the round to another stage.
-  const setStatus = (status, ok) => run(() => patch(`/api/admin/matches/${m.id}`, { status, expect: { status: m.status } }), { ok });
+  const setStatus = (status, ok, extra = {}) => run(() => patch(`/api/admin/matches/${m.id}`, { status, expect: { status: m.status }, ...extra }), { ok });
+  // Going back over results (N-F01) is never one stray tap: the consequence
+  // is spelled out and confirmed. Nothing recorded is deleted.
+  const goBack = async (s) => {
+    const games = bundle.games.length;
+    const goals = (bundle.goals || []).length;
+    const kept = `${games} משחקים ו־${goals} שערים נשמרים כמו שהם — שום דבר לא נמחק.`;
+    if (m.status === "stats_published") {
+      const ok = await confirm({
+        kicker: "התוצאות יוסתרו מהשחקנים", title: "לפתוח מחדש תוצאות שפורסמו?",
+        text: `השחקנים לא יראו את הטבלה, הכובשים והמצטיינים של המחזור הזה עד שתפרסמו שוב (בטבלה תוצג התוצאה שפורסמה לפני כן).
+${kept}${s.id === "teams_published" ? "\nחזרה ל״ההרכבים פורסמו״ פותחת שוב את הלייב לתיעוד במגרש." : ""}
+לתיקון קטן אין צורך לפתוח: ״תיקון תוצאות״ מתקן ישירות, וכולם רואים את התיקון מיד.`,
+        danger: true, confirmLabel: "החליקו להסתרת התוצאות", cancelLabel: "השארה"
+      });
+      if (ok) setStatus(s.id, "התוצאות הוסתרו — ממתינות לפרסום מחדש", { confirmReopenResults: true });
+      return;
+    }
+    if (m.status === "finished" && s.id === "teams_published") {
+      const ok = await confirm({ kicker: "חזרה ללייב", title: "לפתוח שוב את הלייב?", text: `שחקני המגרש יוכלו שוב לתעד משחקים ושערים. ${kept}`, confirmLabel: "החליקו לפתיחת הלייב", cancelLabel: "השארה" });
+      if (ok) setStatus(s.id, "הלייב נפתח שוב");
+      return;
+    }
+    setStatus(s.id, `חזרה לשלב: ${s.label}`);
+  };
 
   const body = {
     draft: (
@@ -172,6 +196,7 @@ function Stages({ bundle, open }) {
     ),
     finished: (
       <div className="stack">
+        <ResultsStateLine match={m} />
         <p className="muted small" style={{ margin: 0 }}>בדקו תוצאות, בחרו 5 מצטיינים, ופרסמו.</p>
         <button className="btn block" onClick={() => open("results")}><Trophy size={18} /> תוצאות ומצטיינים</button>
         <SwipeCommit label="החליקו לפרסום התוצאות" icon={<Trophy size={22} />}
@@ -180,6 +205,7 @@ function Stages({ bundle, open }) {
     ),
     stats_published: (
       <div className="stack">
+        <ResultsStateLine match={m} />
         <p className="muted small" style={{ margin: 0 }}>המחזור הושלם. אפשר לפתוח את הבא.</p>
         <button className="btn ghost block" onClick={() => open("results")}><Trophy size={18} /> תיקון תוצאות</button>
       </div>
@@ -221,7 +247,7 @@ function Stages({ bundle, open }) {
                 )}
               </AnimatePresence>
               {i !== idx && i < idx && (
-                <button className="btn ghost xs" onClick={() => setStatus(s.id, `חזרה לשלב: ${s.label}`)}>חזרה לשלב הזה</button>
+                <button className="btn ghost xs" onClick={() => goBack(s)}>חזרה לשלב הזה</button>
               )}
             </div>
           </div>
@@ -229,6 +255,11 @@ function Stages({ bundle, open }) {
       </div>
     </Reveal>
   );
+}
+
+function ResultsStateLine({ match }) {
+  const rs = resultsState(match);
+  return <div className={`chip ${rs.tone}`} id="results-state-line" data-state={rs.id} style={{ height: "auto", whiteSpace: "normal", padding: "6px 12px", justifySelf: "start" }}>תוצאות: {rs.text}</div>;
 }
 
 // The stage's next step in one line, and what (if anything) stands in the

@@ -37,6 +37,8 @@ test("reopen a published round and correct a score", async ({ page }) => {
   if (canReopen) {
     await f.tap(back);
     asked = await page.locator(".sheet", { hasText: /לפתוח|לחזור|בטוח/ }).waitFor({ state: "visible", timeout: 1500 }).then(() => true).catch(() => false);
+    // Since Batch 6 the reopen is a swipe-confirm that explains the effect: complete it.
+    if (asked) await f.swipe(page.locator(".sheet", { hasText: /לפתוח|לחזור|בטוח/ }), "החליקו להסתרת התוצאות");
     await page.waitForTimeout(1000);
   }
   state("A06 reopened status", "finished", (await bundle()).match.status, true);
@@ -55,7 +57,11 @@ test("reopen a published round and correct a score", async ({ page }) => {
   await f.tap(rs.getByRole("button", { name: "עריכה" }).first(), { sheet: true });
   const e = page.locator(".sheet", { hasText: "תיקון תוצאה" });
   await f.tap(e.getByRole("button", { name: "הוספה" }).first());
-  await f.tap(e.getByRole("button", { name: "שמירה" }));
+  // Since Batch 6 (D2) "+" asks who scored; the audit picks "unknown" (no player credited).
+  const who = page.locator(".sheet", { hasText: "מי הבקיע?" });
+  if (await who.isVisible({ timeout: 2000 }).catch(() => false)) await f.tap(who.getByRole("button", { name: "לא ידוע מי הבקיע" }));
+  const save = e.getByRole("button", { name: /^(שמירה|סגירה)$/ });
+  if (await save.isVisible().catch(() => false)) await f.tap(save);
   await page.waitForTimeout(1200);
   const g1 = (await bundle()).games.find((x) => x.id === g0.id);
   state("A06 corrected score saved", `${g0.team_a_goals + 1}:${g0.team_b_goals}`, `${g1.team_a_goals}:${g1.team_b_goals}`);
