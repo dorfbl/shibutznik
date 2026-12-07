@@ -7,7 +7,7 @@ import { Avatar, Btn, Field, Seg, Sheet, Shirt, isDark } from "../../ui/kit.jsx"
 import { TEAM_COLORS, strength, weightsOf } from "../../lib/rules.js";
 
 export function TeamsSheet({ open, onClose }) {
-  const { admin, run, confirm } = useApp();
+  const { admin, run, confirm, toast } = useApp();
   const bundle = admin?.activeMatch;
   const [pitchId, setPitchId] = useState(null);
   const [picked, setPicked] = useState(null); // { id, teamId|null }
@@ -29,6 +29,23 @@ export function TeamsSheet({ open, onClose }) {
   const toPool = (playerId, teamId) => run(() => post(`/api/admin/teams/${teamId}/players`, { playerId, action: "remove" }), silent);
   const swap = (a, b) => run(() => post(`/api/admin/matches/${m.id}/swap-players`, { playerAId: a, playerBId: b }), { ...silent, ok: "הוחלפו" });
 
+  // Full rebuild (D5): pitches fill in order; whoever doesn't make a full
+  // extra pitch stays on the bench. Published lineups need explicit consent.
+  async function rebuild() {
+    const published = m.status === "teams_published";
+    const ok = await confirm({
+      title: published ? "לשנות הרכבים שכבר פורסמו?" : "לבנות מחדש את כל הקבוצות?",
+      text: `${published ? "השחקנים כבר ראו את ההרכבים — כולם ישתנו.\n" : ""}השיבוץ הנוכחי (כולל שינויים ידניים) יוחלף: המגרשים מתמלאים לפי הסדר ובכל מגרש החלוקה מאוזנת לפי דירוג. מי שלא נכנס למגרש מלא נוסף נשאר על הספסל.`,
+      danger: published, confirmLabel: published ? "החליקו לשינוי ההרכבים" : "החליקו לאיזון"
+    });
+    if (!ok) return;
+    const r = await run(() => post(`/api/admin/matches/${m.id}/autobalance`, published ? { confirmPublished: true } : {}), silent);
+    if (r?.balance) toast(r.balance.bench ? `אוזן מחדש ⚡ · ${r.balance.bench} על הספסל` : "אוזן מחדש ⚡");
+  }
+  const capPitch = Number(m.teams_per_pitch) * Number(m.players_per_team);
+  const openPitches = bundle.pitches.filter((p) => p.teams.some((t) => t.players.length < m.players_per_team));
+  const placeBench = (body, label) => run(() => post(`/api/admin/matches/${m.id}/place-bench`, body), { ...silent, ok: label });
+
   function tapPlayer(player, teamId) {
     haptic(8);
     if (!picked) { setPicked({ id: player.id, teamId }); return; }
@@ -46,7 +63,7 @@ export function TeamsSheet({ open, onClose }) {
 
   return (
     <Sheet open={open} onClose={() => { setPicked(null); onClose(); }} full kicker={`${bundle.pitches.length} מגרשים`} title="בונה הקבוצות"
-      actions={<Btn className="sm" onClick={async () => { if (await confirm({ title: "לבנות מחדש את כל הקבוצות?", text: "השיבוץ הנוכחי יוחלף בחלוקה מאוזנת לפי דירוג.", confirmLabel: "החליקו לאיזון" })) run(() => post(`/api/admin/matches/${m.id}/autobalance`), { ...silent, ok: "אוזן מחדש ⚡" }); }}><Shuffle size={16} /> איזון</Btn>}>
+      actions={<Btn className="sm" onClick={rebuild}><Shuffle size={16} /> איזון</Btn>}>
       <div className="stack lg">
         <div className="row">
           <div className="grow">{bundle.pitches.length > 0 && <Seg value={pitch?.id} onChange={setPitchId} layoutId="pitch-seg" options={bundle.pitches.map((p) => [p.id, p.label])} />}</div>
@@ -101,9 +118,21 @@ export function TeamsSheet({ open, onClose }) {
 
         <div className={`slab tight ${picked?.teamId ? "team-card drop" : ""}`} onClick={tapPool} style={{ "--team": "var(--mute)" }}>
           <div className="row between">
-            <b>ספסל · ממתינים לשיבוץ ({pool.length})</b>
+            <b>ספסל · בלי קבוצה ({pool.length})</b>
             <button className="btn xs" onClick={(e) => { e.stopPropagation(); setOutsider(true); }}><UserPlus size={14} /> מבחוץ</button>
           </div>
+          {pool.length > 0 && (
+            <div className="stack" style={{ gap: 6, marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+              {/* Not the waiting list: these players hold a seat (status and payment unchanged) — they just have no team yet. */}
+              <span className="muted small" id="bench-why">
+                {pool.length} רשומים עם מקום ובלי קבוצה{pool.length < capPitch ? ` — לא מספיק למגרש מלא נוסף (${pool.length}/${capPitch})` : ""}. שבצו ידנית, השלימו מגרש עם מקומות פנויים, או פתחו מגרש חסר.
+              </span>
+              <div className="row wrap" style={{ gap: 6 }}>
+                {openPitches.map((p) => <Btn key={p.id} className="xs" onClick={() => placeBench({ pitchId: p.id }, `שובצו ב${p.label}`)}>שיבוץ ב{p.label}</Btn>)}
+                <Btn className="xs" onClick={async () => { if (await confirm({ title: `לפתוח מגרש חסר ל־${pool.length} שחקנים?`, text: `ייפתח מגרש חדש עם ${m.teams_per_pitch} קבוצות, והשחקנים מהספסל יחולקו ביניהן לפי דירוג. הקבוצות יהיו חסרות (${pool.length}/${capPitch}).`, swipe: false, confirmLabel: "פתיחת מגרש חסר" })) placeBench({ newPitch: true }, "נפתח מגרש חסר"); }}><Plus size={13} /> מגרש חסר</Btn>
+              </div>
+            </div>
+          )}
           <div className="squad" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {pool.map((p) => <PlayerChip key={p.id} p={p} w={w} picked={picked?.id === p.id} unpaid={p.regStatus === "payment_pending"} onTap={(e) => { e.stopPropagation(); tapPlayer(p, null); }} />)}
             {!pool.length && <span className="muted small">כולם משובצים 👌</span>}

@@ -126,6 +126,7 @@ function Stages({ bundle, open }) {
         <button className="btn block" onClick={() => open("queue")}><ClipboardList size={18} /> ניהול רשימת הנרשמים</button>
         <SwipeCommit label="החליקו לבניית קבוצות אוטומטית" icon={<Shuffle size={24} />} disabled={!seats}
           onCommit={async () => { const r = await run(() => post(`/api/admin/matches/${m.id}/autobalance`), { ok: "הקבוצות נבנו ⚡" }); if (r) open("teams"); }} />
+        <small className="muted">המגרשים מתמלאים לפי הסדר. מי שלא נכנס למגרש מלא נשאר על הספסל — ואתם מחליטים.</small>
         {!seats && <small className="muted">הקבוצות נבנות כשיש מגרש מלא של נרשמים ({capacityOf(m)})</small>}
       </div>
     ),
@@ -377,6 +378,7 @@ function Reconfirmations({ bundle }) {
         <span className={`chip ${pending.length ? "gold" : ""}`}><Hourglass size={14} /> ממתינים {pending.length}</span>
         <span className="chip flare"><UserX size={14} /> לא מגיעים {declined.length}</span>
       </div>
+      <DeadlineEditor match={m} pending={pending.length} />
       {m.reconfirm_deadline && (
         <div className={`small ${overdue ? "" : "muted"}`} style={overdue ? { color: "var(--flare)", fontWeight: 700 } : undefined}>
           {overdue ? `המועד לאישור עבר${pending.length ? ` — ${pending.length} לא אישרו. אף אחד לא שוחרר אוטומטית.` : ""}` : `מועד אחרון לאישור: ${new Date(m.reconfirm_deadline).toLocaleString("he-IL", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}`}
@@ -405,6 +407,24 @@ function Reconfirmations({ bundle }) {
         }}>שחרור כל מי שלא אישר ({pending.length})</Btn>
       )}
     </Reveal>
+  );
+}
+
+// Move the reconfirmation deadline; answers already given are kept, and
+// only players who haven't answered are told about the new deadline.
+function DeadlineEditor({ match, pending }) {
+  const { run } = useApp();
+  const [value, setValue] = useState(null);
+  const local = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (value === null) {
+    return <button className="btn ghost xs" style={{ marginBottom: 6 }} onClick={() => setValue(local(match.reconfirm_deadline ? new Date(match.reconfirm_deadline) : new Date(Date.now() + 24 * 3600 * 1000)))}><CalendarClock size={13} /> {match.reconfirm_deadline ? "שינוי המועד לאישור" : "קביעת מועד לאישור"}</button>;
+  }
+  return (
+    <div className="row wrap" style={{ gap: 8, marginBottom: 8 }}>
+      <div className="grow"><Field label="לאשר עד" type="datetime-local" value={value} onChange={setValue} hint={pending ? `${pending} שעוד לא אישרו יקבלו הודעה על המועד החדש` : undefined} /></div>
+      <Btn className="primary sm" onClick={async () => { const r = await run(() => post(`/api/admin/matches/${match.id}/reconfirm/deadline`, { deadline: new Date(value).toISOString() }), { ok: "המועד לאישור עודכן", reload: false }); if (r) setValue(null); }}>שמירה</Btn>
+      <Btn className="ghost sm" onClick={() => setValue(null)}>ביטול</Btn>
+    </div>
   );
 }
 

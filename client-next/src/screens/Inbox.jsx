@@ -46,7 +46,9 @@ export function useTodos({ goTab }) {
 // System notices link straight to where the next step is.
 const NOTICE_CTA = {
   promotion: ["לכרטיס ולתשלום", "home"], lineup_change: ["להרכב שלי", "home"], postponed: ["למחזור", "home"],
-  reconfirm_declined: ["למחזור", "home"], late_cancel: ["למסך המחזור", "admin"]
+  reconfirm_declined: ["למחזור", "home"], late_cancel: ["למסך המחזור", "admin"],
+  demotion: ["לכרטיס שלי", "home"], reconfirm_deadline: ["לאישור הגעה", "home"],
+  payment_request: ["לתשלום", "home"], subscription_open: ["למנוי ולתשלום", "home"], subscription_lapsed: ["למנוי", "home"]
 };
 
 export function InboxSheet({ open, onClose, todos, goTab }) {

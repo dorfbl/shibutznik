@@ -61,7 +61,8 @@ test("send a player to the bench and back into a team", async ({ page }) => {
   const t3 = b.pitches[0].teams[2];
   const p = t3.players[0];
   await s.locator(".team-card").nth(2).getByRole("button", { name: new RegExp(p.full_name) }).click();
-  await s.locator(".slab", { hasText: "ספסל · ממתינים לשיבוץ" }).click({ position: { x: 20, y: 14 } });
+  // The bench header reads "ספסל · בלי קבוצה" since D5 (was "ממתינים לשיבוץ", easy to confuse with standby).
+  await s.locator(".slab", { hasText: "ספסל · בלי קבוצה" }).click({ position: { x: 20, y: 14 } });
   await page.waitForTimeout(900);
   await expect(s.locator(".team-card").nth(2)).toContainText("4/5");
   expect(teamOf(await activeMatch(), p.id)).toBeUndefined();

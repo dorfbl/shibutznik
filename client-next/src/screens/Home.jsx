@@ -144,7 +144,9 @@ function FixtureTicket({ bundle, user }) {
         )}
         {reg?.reconfirm_state === "confirmed" && signedUp && <div className="chip volt" style={{ justifySelf: "start" }}><Check size={14} /> אישרת הגעה למועד החדש</div>}
         {signedUp && locked && <div className="chip" style={{ justifySelf: "start" }}><Lock size={14} /> המשחקים התחילו — לביטול דברו עם המנהל</div>}
-        {open && signedUp && !locked && !askReconfirm && <button className="btn danger sm" onClick={cancel} style={{ justifySelf: "start" }}>ביטול השתתפות</button>}
+        {/* Closing registration stops new sign-ups, not cancelling: a registered
+            player can cancel until games start (approved 2026-12-07). */}
+        {signedUp && !over && !locked && !askReconfirm && <button className="btn danger sm" onClick={cancel} style={{ justifySelf: "start" }}>ביטול השתתפות</button>}
         {!open && !signedUp && <div className="chip" style={{ justifySelf: "start" }}>{over ? <Flag size={14} /> : <BellRing size={14} />} {closedReason(match, user)}</div>}
       </div>
     </Reveal>
