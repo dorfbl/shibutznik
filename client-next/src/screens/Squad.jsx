@@ -19,7 +19,7 @@ export function SquadScreen() {
   const bundle = data.activeMatch;
   const [peek, setPeek] = useState(null);
   const canPeek = data.settings?.player_stats_visible !== false;
-  if (!bundle) return <Empty icon={<ShirtIcon size={30} />} title="אין מחזור פעיל" />;
+  if (!bundle) return <Empty icon={<ShirtIcon size={30} />} title="אין מחזור פעיל" text="ההרכבים של המחזור הבא יופיעו כאן כשיתפרסמו." />;
   const status = bundle.match.status;
   return (
     <div className="screen">

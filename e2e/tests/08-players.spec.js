@@ -100,8 +100,11 @@ test("reject and then permanently delete a pending player (swipe)", async ({ pag
   const s = sheetOf(page, pend.name);
   await s.getByRole("button", { name: "דחייה" }).click();
   await toast(page, "נדחה");
-  await s.getByRole("button", { name: "מחיקה לצמיתות" }).click();
-  const c = page.locator(".sheet", { hasText: `למחוק את ${pend.name} לצמיתות?` });
+  // Batch 7 (decision of 2026-12-08): "הסרה מהמועדון" archives players with history and deletes
+  // for good only a player with no record at all — like this rejected join request.
+  await s.getByRole("button", { name: "הסרה מהמועדון" }).click();
+  const c = page.locator(".sheet", { hasText: `למחוק את ${pend.name}?` });
+  await expect(c).toContainText("אין לו היסטוריה במועדון");
   await expect(c).toBeVisible();
   await swipe(page, c);
   await toast(page, "השחקן נמחק");

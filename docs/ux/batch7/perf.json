@@ -1,0 +1,40 @@
+{
+  "before": {
+    "label": "before",
+    "base": "http://127.0.0.1:4300/next/",
+    "runs": 7,
+    "conditions": "slow 4G 1.6 Mbps / 150 ms RTT, CPU ×4, cache off",
+    "player": {
+      "jsKB": 184,
+      "requests": 6,
+      "dclMs": 1407,
+      "appReadyMs": 1882
+    },
+    "admin": {
+      "jsKB": 184,
+      "requests": 13,
+      "dclMs": 1414,
+      "appReadyMs": 1882,
+      "adminScreenMs": 2376
+    }
+  },
+  "after": {
+    "label": "after",
+    "base": "http://127.0.0.1:4301/next/",
+    "runs": 7,
+    "conditions": "slow 4G 1.6 Mbps / 150 ms RTT, CPU ×4, cache off",
+    "player": {
+      "jsKB": 145,
+      "requests": 6,
+      "dclMs": 1212,
+      "appReadyMs": 1677
+    },
+    "admin": {
+      "jsKB": 188,
+      "requests": 15,
+      "dclMs": 1221,
+      "appReadyMs": 1785,
+      "adminScreenMs": 2243
+    }
+  }
+}

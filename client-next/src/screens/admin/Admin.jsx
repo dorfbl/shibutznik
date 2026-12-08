@@ -353,7 +353,7 @@ function RegistrationSwitches({ match }) {
     const r = await run(() => patch(`/api/admin/matches/${match.id}`, { [key]: on, expect: { [key]: String(Boolean(match[key])) } }), { ok: on ? "ההרשמה נפתחה" : "ההרשמה נסגרה" });
     if (r && on) {
       if (key === "members_can_register") offerPush("נפתחה הרשמה למנויים", "מנויים יקרים, כנסו לאפליקציה ואשרו הגעה למחזור הבא.", "members", "כל המנויים");
-      else offerPush("נפתחה הרשמה לכניסה חד פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד פעמית.", "one_timers", "כל מי שאינו מנוי");
+      else offerPush("נפתחה הרשמה לכניסה חד־פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד־פעמית.", "one_timers", "כל מי שאינו מנוי");
     }
   }
   return (
@@ -895,10 +895,10 @@ function FixtureSheet({ open, editing, onClose, registered = 0, onPostpone }) {
           </>
         )}
         <div className="row between wrap">
-          <span><b>קבוצות במגרש</b></span><Stepper value={f.teams_per_pitch} onChange={set("teams_per_pitch")} min={2} max={6} />
+          <span><b>קבוצות במגרש</b></span><Stepper value={f.teams_per_pitch} onChange={set("teams_per_pitch")} min={2} max={6} label="קבוצות במגרש" />
         </div>
         <div className="row between wrap">
-          <span><b>שחקנים בקבוצה</b></span><Stepper value={f.players_per_team} onChange={set("players_per_team")} min={1} max={11} />
+          <span><b>שחקנים בקבוצה</b></span><Stepper value={f.players_per_team} onChange={set("players_per_team")} min={1} max={11} label="שחקנים בקבוצה" />
         </div>
         <div className="chip volt" style={{ justifySelf: "start" }}>מגרש מלא = {f.teams_per_pitch * f.players_per_team} שחקנים · מגרשים נפתחים אוטומטית</div>
         {isFullAdmin

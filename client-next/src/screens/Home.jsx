@@ -18,7 +18,11 @@ export function HomeScreen({ goTab }) {
       <PushCard />
       {data.payment && <PaymentCard payment={data.payment} />}
       {bundle ? <FixtureTicket bundle={bundle} user={user} /> : (
-        <Reveal className="slab center"><h2 className="title md">אין מחזור פתוח</h2><p className="muted">כשהמנהל יפתח מחזור חדש הוא יופיע כאן.</p></Reveal>
+        <Reveal className="slab center" id="home-no-round"><h2 className="title md">אין מחזור פתוח</h2>
+          {["admin", "stats_admin"].includes(user.role)
+            ? <><p className="muted">פתחו מחזור חדש — השחקנים יראו אותו כאן.</p><button className="btn primary" onClick={() => goTab("admin")}>לפתיחת מחזור</button></>
+            : <p className="muted">כשהמנהל יפתח מחזור חדש הוא יופיע כאן.</p>}
+        </Reveal>
       )}
       {bundle && <MyTeam bundle={bundle} user={user} goTab={goTab} />}
       {data.subscription && <SubscriptionCard sub={data.subscription} user={user} />}

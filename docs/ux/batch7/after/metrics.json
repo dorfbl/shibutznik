@@ -1,0 +1,700 @@
+{
+  "night-player-home": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 10,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-squad": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-live": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 17,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-table": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 7,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-profile": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-inbox": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 16,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-round": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 30,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-queue": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-live": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 18,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-players": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 39,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-player-card": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 24,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-sub": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 64,
+      "under44": 30,
+      "under24": 0,
+      "small": [
+        "יום א׳ 1.9 · יום משחק 41×44",
+        "יום ב׳ 2.9 · אין משחק 41×44",
+        "יום ג׳ 3.9 · אין משחק 41×44",
+        "יום ד׳ 4.9 · אין משחק 41×44",
+        "יום ה׳ 5.9 · אין משחק 41×44",
+        "יום ו׳ 6.9 · אין משחק 41×44",
+        "שבת 7.9 · אין משחק 41×44",
+        "יום א׳ 8.9 · יום משחק 41×44",
+        "יום ב׳ 9.9 · אין משחק 41×44",
+        "יום ג׳ 10.9 · אין משחק 41×44",
+        "יום ד׳ 11.9 · אין משחק 41×44",
+        "יום ה׳ 12.9 · אין משחק 41×44"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-push": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 34,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-settings": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 28,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-log": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 21,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-home": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 10,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-squad": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-live": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 17,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-table": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 7,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-profile": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-inbox": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 16,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-round": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 30,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-queue": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-live": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 18,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-players": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 39,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-player-card": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 24,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-sub": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 64,
+      "under44": 30,
+      "under24": 0,
+      "small": [
+        "יום א׳ 1.9 · יום משחק 41×44",
+        "יום ב׳ 2.9 · אין משחק 41×44",
+        "יום ג׳ 3.9 · אין משחק 41×44",
+        "יום ד׳ 4.9 · אין משחק 41×44",
+        "יום ה׳ 5.9 · אין משחק 41×44",
+        "יום ו׳ 6.9 · אין משחק 41×44",
+        "שבת 7.9 · אין משחק 41×44",
+        "יום א׳ 8.9 · יום משחק 41×44",
+        "יום ב׳ 9.9 · אין משחק 41×44",
+        "יום ג׳ 10.9 · אין משחק 41×44",
+        "יום ד׳ 11.9 · אין משחק 41×44",
+        "יום ה׳ 12.9 · אין משחק 41×44"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-push": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 34,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-settings": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 28,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-log": {
+    "axe": 0,
+    "rules": [],
+    "violations": [],
+    "targets": {
+      "checked": 21,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "_summary": {
+    "night/player-home": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-squad": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-live": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-table": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-profile": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-inbox": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-round": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-queue": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-live": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-players": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-player-card": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-sub": {
+      "axe": 0,
+      "rules": "",
+      "under44": 30,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-push": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-settings": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-log": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-home": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-squad": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-live": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-table": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-profile": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-inbox": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-round": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-queue": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-live": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-players": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-player-card": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-sub": {
+      "axe": 0,
+      "rules": "",
+      "under44": 30,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-push": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-settings": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-log": {
+      "axe": 0,
+      "rules": "",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    }
+  },
+  "night/reduce-motion": {
+    "runningInfinite": 0,
+    "which": []
+  },
+  "night/focus-ring": "button outline solid 3px rgb(242, 245, 238); shadow rgba(200, 255, 46, 0.45) 0px 0px 22px -4",
+  "day/reduce-motion": {
+    "runningInfinite": 0,
+    "which": []
+  },
+  "day/focus-ring": "button outline solid 3px rgb(13, 17, 13); shadow rgba(140, 200, 0, 0.35) 0px 0px 22px -4p"
+}

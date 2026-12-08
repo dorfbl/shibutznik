@@ -1,0 +1,1599 @@
+{
+  "night-player-home": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 10,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "לתיעוד לייב 106×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-squad": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-live": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 17,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "מחיקת שער 40×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-table": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 7,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-profile": {
+    "axe": 1,
+    "rules": [
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-player-inbox": {
+    "axe": 1,
+    "rules": [
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 7,
+      "under44": 6,
+      "under24": 0,
+      "small": [
+        "להצטרפות 110×32",
+        "הסתרה 46×32",
+        "לתשלום 94×32",
+        "הסתרה 46×32",
+        "לכרטיס ולתשלום 146×32",
+        "מחיקה 46×32"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-round": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 30,
+      "under44": 14,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "דחייה 93×40",
+        "ההרשמה פתוחה 137×32",
+        "עריכת מחזור 40×40",
+        "חזרה לשלב הזה 121×32",
+        "חזרה לשלב הזה 121×32",
+        "כל התשלומים 117×40",
+        "שולם 225×40",
+        "קישור 93×40",
+        "שולם 225×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-queue": {
+    "axe": 1,
+    "rules": [
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 4,
+      "under24": 0,
+      "small": [
+        "הוספה 99×40",
+        "במגרש · 4 110×40",
+        "המתנה · 0 110×40",
+        "יצאו · 0 110×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-live": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 18,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "מחיקת שער 40×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-players": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 39,
+      "under44": 10,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "העתקה 103×40",
+        "וואטסאפ 111×40",
+        "כולם · 27 88×38",
+        "ממתינים · 0 103×38",
+        "מנויים · 10 95×38",
+        "חד־פעמיים · 17 123×38",
+        "לא פעילים · 0 111×38"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-player-card": {
+    "axe": 1,
+    "rules": [
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 24,
+      "under44": 18,
+      "under24": 0,
+      "small": [
+        "052-650-0000 147×28",
+        "וואטסאפ 73×28",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "שחקן 110×40",
+        "עוזר 110×40",
+        "מנהל 110×40",
+        "פעיל 82×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-sub": {
+    "axe": 4,
+    "rules": [
+      "button-name×2",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "button-name",
+        "impact": "critical",
+        "nodes": 2,
+        "sample": [
+          ".li:nth-child(1) > .toggle[role=\"switch\"][type=\"button\"]",
+          ".li:nth-child(2) > .toggle[role=\"switch\"][type=\"button\"]"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 64,
+      "under44": 52,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40",
+        "1 41×41",
+        "2 41×41",
+        "3 41×41",
+        "4 41×41",
+        "5 41×41"
+      ],
+      "tiny": [],
+      "unnamed": [
+        "toggle ",
+        "toggle "
+      ]
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-push": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 34,
+      "under44": 23,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40",
+        "הרשמה למנויים 119×38",
+        "הרשמה לחד־פעמיים 147×38",
+        "הרכבים פורסמו 114×38",
+        "רשימת נרשמים 116×38",
+        "תזכורת תשלום 112×38"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-settings": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 28,
+      "under44": 7,
+      "under24": 3,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40"
+      ],
+      "tiny": [
+        "התקפה50% 188×16",
+        "הגנה40% 188×16",
+        "כושר10% 188×16"
+      ],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "night-admin-club-log": {
+    "axe": 2,
+    "rules": [
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 21,
+      "under44": 13,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 151×40",
+        "התראות 151×40",
+        "הגדרות 151×40",
+        "לוג 151×40",
+        "הכל 52×36",
+        "כספים 63×36",
+        "מחזורים 77×36",
+        "שחקנים 75×36",
+        "מחיקות וביטולים 123×36"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 251
+  },
+  "day-player-home": {
+    "axe": 13,
+    "rules": [
+      "color-contrast×11",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 11,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".flare (3.86:1 #d93a1c on #f8e8e4)",
+          ".hscroll > .kpi:nth-child(1) > small (3.72:1 #6d766e on #e6e5de)",
+          ".hscroll > .kpi:nth-child(2) > small (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 10,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "לתיעוד לייב 106×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-squad": {
+    "axe": 3,
+    "rules": [
+      "color-contrast×1",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-live": {
+    "axe": 4,
+    "rules": [
+      "color-contrast×2",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 2,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          "#game-state (3.86:1 #d93a1c on #f8e8e4)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 17,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "מחיקת שער 40×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-table": {
+    "axe": 6,
+    "rules": [
+      "color-contrast×4",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 4,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".kicker (4.47:1 #6e776f on #fbfbfa)",
+          "small (4.47:1 #6e776f on #fbfbfa)",
+          ".chip (4.29:1 #507b01 on #e9f0da)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 7,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-profile": {
+    "axe": 3,
+    "rules": [
+      "color-contrast×2",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 2,
+        "sample": [
+          "label > span (4.03:1 #4f7a00 on #e6e5de)",
+          ".danger (3.96:1 #d93a1c on #fbebe8)"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 0,
+      "under24": 0,
+      "small": [],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-player-inbox": {
+    "axe": 1,
+    "rules": [
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 7,
+      "under44": 6,
+      "under24": 0,
+      "small": [
+        "להצטרפות 110×32",
+        "הסתרה 46×32",
+        "לתשלום 94×32",
+        "הסתרה 46×32",
+        "לכרטיס ולתשלום 146×32",
+        "מחיקה 46×32"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-round": {
+    "axe": 11,
+    "rules": [
+      "color-contrast×9",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 9,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          "button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          "button[role=\"tab\"]:nth-child(3) (3.72:1 #6d766e on #e6e5de)",
+          ".kpi:nth-child(1) > small (4.03:1 #4f7a00 on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 30,
+      "under44": 14,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "דחייה 93×40",
+        "ההרשמה פתוחה 137×32",
+        "עריכת מחזור 40×40",
+        "חזרה לשלב הזה 121×32",
+        "חזרה לשלב הזה 121×32",
+        "כל התשלומים 117×40",
+        "שולם 225×40",
+        "קישור 93×40",
+        "שולם 225×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-queue": {
+    "axe": 7,
+    "rules": [
+      "color-contrast×6",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 6,
+        "sample": [
+          ".lg.stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".lg.stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(3) (3.72:1 #6d766e on #e6e5de)",
+          "div:nth-child(1) > .li.tap > .gold.chip (3.92:1 #a86b00 on #faf1de)",
+          "div:nth-child(2) > .li.tap > .gold.chip (3.92:1 #a86b00 on #faf1de)"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 9,
+      "under44": 4,
+      "under24": 0,
+      "small": [
+        "הוספה 99×40",
+        "במגרש · 4 110×40",
+        "המתנה · 0 110×40",
+        "יצאו · 0 110×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-live": {
+    "axe": 4,
+    "rules": [
+      "color-contrast×2",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 2,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          "#game-state (3.86:1 #d93a1c on #f8e8e4)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 18,
+      "under44": 1,
+      "under24": 0,
+      "small": [
+        "מחיקת שער 40×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-players": {
+    "axe": 6,
+    "rules": [
+      "color-contrast×4",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 4,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          "button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)",
+          "button[role=\"tab\"]:nth-child(3) (3.72:1 #6d766e on #e6e5de)",
+          "label > span (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          "button[aria-label=\"התראות\"]"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 39,
+      "under44": 10,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "העתקה 103×40",
+        "וואטסאפ 111×40",
+        "כולם · 27 88×38",
+        "ממתינים · 0 103×38",
+        "מנויים · 10 95×38",
+        "חד־פעמיים · 17 123×38",
+        "לא פעילים · 0 111×38"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-player-card": {
+    "axe": 8,
+    "rules": [
+      "color-contrast×7",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 7,
+        "sample": [
+          ".volt (4.48:1 #4f7a00 on #ecf3de)",
+          ".good > small (3.72:1 #6d766e on #e6e5de)",
+          ".seg[role=\"tablist\"]:nth-child(2) > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".seg[role=\"tablist\"]:nth-child(2) > button[role=\"tab\"]:nth-child(3) (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 24,
+      "under44": 18,
+      "under24": 0,
+      "small": [
+        "052-650-0000 147×28",
+        "וואטסאפ 73×28",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "הפחתה 38×38",
+        "הוספה 38×38",
+        "שחקן 110×40",
+        "עוזר 110×40",
+        "מנהל 110×40",
+        "פעיל 82×40"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-sub": {
+    "axe": 23,
+    "rules": [
+      "button-name×2",
+      "color-contrast×19",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "button-name",
+        "impact": "critical",
+        "nodes": 2,
+        "sample": [
+          ".li:nth-child(1) > .toggle[role=\"switch\"][type=\"button\"]",
+          ".li:nth-child(2) > .toggle[role=\"switch\"][type=\"button\"]"
+        ]
+      },
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 19,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".lg.stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 64,
+      "under44": 52,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40",
+        "1 41×41",
+        "2 41×41",
+        "3 41×41",
+        "4 41×41",
+        "5 41×41"
+      ],
+      "tiny": [],
+      "unnamed": [
+        "toggle ",
+        "toggle "
+      ]
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-push": {
+    "axe": 11,
+    "rules": [
+      "color-contrast×9",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 9,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".lg.stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 34,
+      "under44": 23,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40",
+        "הרשמה למנויים 119×38",
+        "הרשמה לחד־פעמיים 147×38",
+        "הרכבים פורסמו 114×38",
+        "רשימת נרשמים 116×38",
+        "תזכורת תשלום 112×38"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-settings": {
+    "axe": 17,
+    "rules": [
+      "color-contrast×15",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 15,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".lg.stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 28,
+      "under44": 7,
+      "under24": 3,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 84×40",
+        "התראות 84×40",
+        "הגדרות 84×40",
+        "לוג 84×40"
+      ],
+      "tiny": [
+        "התקפה50% 188×16",
+        "הגנה40% 188×16",
+        "כושר10% 188×16"
+      ],
+      "unnamed": []
+    },
+    "scrollX": 0
+  },
+  "day-admin-club-log": {
+    "axe": 8,
+    "rules": [
+      "color-contrast×6",
+      "label-content-name-mismatch×1",
+      "meta-viewport×1"
+    ],
+    "violations": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "nodes": 6,
+        "sample": [
+          ".club-kicker (4.38:1 #4f7a00 on #efeee8)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)",
+          ".screen > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(2) (3.72:1 #6d766e on #e6e5de)",
+          ".stack > .seg[role=\"tablist\"] > button[role=\"tab\"]:nth-child(1) (3.72:1 #6d766e on #e6e5de)"
+        ]
+      },
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": 1,
+        "sample": [
+          ".round-btn"
+        ]
+      },
+      {
+        "id": "meta-viewport",
+        "impact": "moderate",
+        "nodes": 1,
+        "sample": [
+          "meta[name=\"viewport\"]"
+        ]
+      }
+    ],
+    "targets": {
+      "checked": 21,
+      "under44": 13,
+      "under24": 0,
+      "small": [
+        "המחזור 113×40",
+        "שחקנים 113×40",
+        "מועדון 113×40",
+        "מנוי 151×40",
+        "התראות 151×40",
+        "הגדרות 151×40",
+        "לוג 151×40",
+        "הכל 52×36",
+        "כספים 63×36",
+        "מחזורים 77×36",
+        "שחקנים 75×36",
+        "מחיקות וביטולים 123×36"
+      ],
+      "tiny": [],
+      "unnamed": []
+    },
+    "scrollX": 251
+  },
+  "_summary": {
+    "night/player-home": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-squad": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-live": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-table": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-profile": {
+      "axe": 1,
+      "rules": "meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/player-inbox": {
+      "axe": 1,
+      "rules": "meta-viewport×1",
+      "under44": 6,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-round": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 14,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-queue": {
+      "axe": 1,
+      "rules": "meta-viewport×1",
+      "under44": 4,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-live": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-players": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 10,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-player-card": {
+      "axe": 1,
+      "rules": "meta-viewport×1",
+      "under44": 18,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-sub": {
+      "axe": 4,
+      "rules": "button-name×2 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 52,
+      "under24": 0,
+      "unnamed": 2,
+      "scrollX": 0
+    },
+    "night/admin-club-push": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 23,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-settings": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 7,
+      "under24": 3,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "night/admin-club-log": {
+      "axe": 2,
+      "rules": "label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 13,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 251
+    },
+    "day/player-home": {
+      "axe": 13,
+      "rules": "color-contrast×11 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-squad": {
+      "axe": 3,
+      "rules": "color-contrast×1 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-live": {
+      "axe": 4,
+      "rules": "color-contrast×2 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-table": {
+      "axe": 6,
+      "rules": "color-contrast×4 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-profile": {
+      "axe": 3,
+      "rules": "color-contrast×2 meta-viewport×1",
+      "under44": 0,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/player-inbox": {
+      "axe": 1,
+      "rules": "meta-viewport×1",
+      "under44": 6,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-round": {
+      "axe": 11,
+      "rules": "color-contrast×9 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 14,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-queue": {
+      "axe": 7,
+      "rules": "color-contrast×6 meta-viewport×1",
+      "under44": 4,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-live": {
+      "axe": 4,
+      "rules": "color-contrast×2 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 1,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-players": {
+      "axe": 6,
+      "rules": "color-contrast×4 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 10,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-player-card": {
+      "axe": 8,
+      "rules": "color-contrast×7 meta-viewport×1",
+      "under44": 18,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-sub": {
+      "axe": 23,
+      "rules": "button-name×2 color-contrast×19 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 52,
+      "under24": 0,
+      "unnamed": 2,
+      "scrollX": 0
+    },
+    "day/admin-club-push": {
+      "axe": 11,
+      "rules": "color-contrast×9 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 23,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-settings": {
+      "axe": 17,
+      "rules": "color-contrast×15 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 7,
+      "under24": 3,
+      "unnamed": 0,
+      "scrollX": 0
+    },
+    "day/admin-club-log": {
+      "axe": 8,
+      "rules": "color-contrast×6 label-content-name-mismatch×1 meta-viewport×1",
+      "under44": 13,
+      "under24": 0,
+      "unnamed": 0,
+      "scrollX": 251
+    }
+  },
+  "night/reduce-motion": {
+    "runningInfinite": 0,
+    "which": []
+  },
+  "night/focus-ring": "button outline auto 1px rgb(238, 238, 238); shadow rgba(200, 255, 46, 0.45) 0px 0px 22px -4",
+  "day/reduce-motion": {
+    "runningInfinite": 0,
+    "which": []
+  },
+  "day/focus-ring": "button outline auto 1px rgb(16, 16, 16); shadow rgba(140, 200, 0, 0.35) 0px 0px 22px -4p"
+}

@@ -62,7 +62,8 @@ test("send a player to the bench and back into a team", async ({ page }) => {
   const p = t3.players[0];
   await s.locator(".team-card").nth(2).getByRole("button", { name: new RegExp(p.full_name) }).click();
   // The bench header reads "ספסל · בלי קבוצה" since D5 (was "ממתינים לשיבוץ", easy to confuse with standby).
-  await s.locator(".slab", { hasText: "ספסל · בלי קבוצה" }).click({ position: { x: 20, y: 14 } });
+  // Tap the bench header itself (Batch 7: the corner point used before is now inside the "מבחוץ" button's 44 px touch area).
+  await s.locator(".slab", { hasText: "ספסל · בלי קבוצה" }).locator("b", { hasText: "ספסל · בלי קבוצה" }).click();
   await page.waitForTimeout(900);
   await expect(s.locator(".team-card").nth(2)).toContainText("4/5");
   expect(teamOf(await activeMatch(), p.id)).toBeUndefined();

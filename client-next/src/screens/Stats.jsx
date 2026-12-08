@@ -135,7 +135,7 @@ export function FixtureStats({ bundle, me }) {
       {bundle.standouts?.length > 0 && (
         <Reveal i={3} className="slab" style={{ background: "linear-gradient(160deg, var(--gold-dim), var(--slab) 60%)" }}>
           <div className="kicker" style={{ color: "var(--gold)" }}><Star size={13} /> המצטיינים</div>
-          <div className="hscroll" style={{ marginTop: 12 }}>
+          <div className="hscroll" style={{ marginTop: 12 }} tabIndex={0} role="region" aria-label="מצטיינים — גלילה לצדדים">
             {bundle.standouts.map((s, i) => (
               <motion.div key={s.player_id} className="kpi" style={{ width: 130, display: "grid", justifyItems: "center", gap: 6, textAlign: "center" }}
                 initial={{ rotateY: 90, opacity: 0 }} animate={{ rotateY: 0, opacity: 1 }} transition={{ delay: 0.15 * i }}>

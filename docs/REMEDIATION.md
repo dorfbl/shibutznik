@@ -72,16 +72,16 @@ Status: Pending · In Progress · Fixed · Verified · Requires Approval · Defe
 | N-F03 | medium | Last week's table disappears when the next round opens | UX | RC14 | 6 | **Verified** (B6: last published table, labelled; r06 + a06) |
 | A1-03 | high | Live screen scrolls sideways below 390px | Bug | RC15 | 6 | **Verified** (B6: 320–430 px, night + day; r06 + u06 + baseline 10) |
 | A1-06 | low | Whistle and horn load from the classic app's files | Bug | RC15 | 6 | **Verified** (B6: own files under /next/sounds; r06b) |
-| A1-07 | medium | Day theme: lime accent text fails contrast | Bug (a11y) | RC15 | 7 | Pending |
-| A1-08 | low | Subscription "paid" switch has no name | Bug (a11y) | RC15 | 7 | Pending |
-| A1-09 | low | Small tap targets in admin settings and filters | UX | RC15 | 7 | Pending |
-| A1-18 | low | Match-clock −/+ buttons have no accessible name | Bug (a11y) | RC15 | 7 | Pending |
-| A1-19 | low | Team pickers in the results form are colour-only | Bug (a11y) | RC15 | 7 | Pending |
-| A1-20 | low | Month-grid day buttons are bare numbers | Bug (a11y) | RC15 | 7 | Pending |
+| A1-07 | medium | Day theme: lime accent text fails contrast | Bug (a11y) | RC15 | 7 | **Verified** (B7: day tokens ≥ 4.5:1; axe 0 on all screens; a11 day-sheet check passes; r07b) |
+| A1-08 | low | Subscription "paid" switch has no name | Bug (a11y) | RC15 | 7 | **Verified** (B7: "שולם · <name>"; r07b) |
+| A1-09 | low | Small tap targets in admin settings and filters | UX | RC15 | 7 | **Verified** (B7: 44 px hit areas; r07b) |
+| A1-18 | low | Match-clock −/+ buttons have no accessible name | Bug (a11y) | RC15 | 7 | **Verified** (B6 clock + B7 every stepper labelled; r07b) |
+| A1-19 | low | Team pickers in the results form are colour-only | Bug (a11y) | RC15 | 7 | **Verified** (B7: names on shirts; r07b) |
+| A1-20 | low | Month-grid day buttons are bare numbers | Bug (a11y) | RC15 | 7 | **Verified** (B7: date + state; r07b) |
 | A1-22 | low | Activity log shows raw internal action keys | UX | RC15 | 5 | **Verified** (B5: r05) |
 | A1-23 | low | Logins drown out admin actions in the activity log | UX | RC15 | 5 | **Verified** (B5: r05) |
-| A1-24 | low | Background animations ignore "reduce motion" | Bug (a11y) | RC15 | 7 | Pending |
-| A1-10 | low | Players download the whole admin app | Opt | — | 7 | Pending |
+| A1-24 | low | Background animations ignore "reduce motion" | Bug (a11y) | RC15 | 7 | **Verified** (B7: reduced motion stops decoration; r07b + baseline 10) |
+| A1-10 | low | Players download the whole admin app | Opt | — | 7 | **Verified** (B7: lazy admin chunk, measured; r07b) |
 | N-K01 | low | Tablet/desktop stays a phone column | Opt | RC15 | — | Deferred (plan §9: no desktop redesign) |
 
 Count: 52 rows (A1-01…A1-24 and 28 N-…).
@@ -498,6 +498,130 @@ Player statistics (goals, assists, appearances, standings) are all computed from
 - On the copy: 88 players have history and 107 have none. The log shows 2 past player deletions, but 0 games have fewer goal records than their score, so no past deletion lost goal records.
 - The copy and the dump were deleted. **Production was not touched.**
 
+## Product decisions (approved 2026-12-08)
+
+- **Historical credit correction (שי סימקוביץ): not executed.** The manual change on 4.12 (2 → 1, no reason recorded) makes it uncertain whether the lost credit was already reconciled. The script `db/corrections/2026-12-credit-machzor3.sql` is kept unchanged (idempotent, audited, verified on a copy). Evidence: credit used 4.10 on "מחזור 3" (audit d9add44d), round never played and deleted 23.10, no restore logged. It stays pending an explicit administrator decision. No production balance was changed and no player is compensated automatically.
+- **Assistants may reopen and republish results.** Unchanged from Batch 6, with the existing safeguards: informed confirmation, server-side permission, activity log, concurrency protection, games and goal records kept.
+- **Removing a player must never change history** → archive instead of delete (see "Batch 7 (part 1)").
+
+## Batch 7 (part 2) — accessibility, consistency, performance, polish
+
+### The eight remaining findings — individual evidence
+
+| ID | Original problem / acceptance | What changed | Evidence (r07b unless noted) |
+|---|---|---|---|
+| A1-07 | Day theme: lime accent text fails AA (axe: 26 elements on 5 screens, led by the "SQUADIO" kicker). Fix: darker accent text in day mode. | Day tokens darkened, same hues: `--volt` #4f7a00 → #446a00, `--mute` #6d766e → #5c645d, `--flare` #d93a1c → #b8300f, `--gold` #a86b00 → #8a5700, `--ice` #0a7fa0 → #086a86. Each is ≥ 4.5:1 on every day background, including tinted chips. Kicker on lime slabs 70 % → 88 %. Night theme unchanged. | axe colour-contrast = 0 on home (incl. the kicker), table, admin round, queue sheet (the original a11 check, **now passes**), players, player card, and all four club tabs. Totals over 15 day screens: **97 → 0** failing nodes. |
+| A1-08 | Subscription "paid" switch has no name (axe button-name, critical). | `Toggle` takes `ariaLabel`; each signup row's switch is "שולם · <name>". | Every signup row has exactly its player's name; axe button-name = 0. |
+| A1-09 | Small tap targets: question manager 32 px, "חזרה לשלב הזה" 32 px, filter/template chips 38 px. Fix: 44 px hit area without changing the look. | `.btn.xs`, `button.chip` and `a.chip` get an invisible 44 px tall hit box. Neighbours sit side by side, so boxes never overlap another control. Segmented tabs, `.btn.sm`, steppers and month days are really 44 px. Range sliders 44 px. Deleting a registration question now asks first (keep / hide instead / delete). | Each listed control is ≥ 44 px, and a tap 20 px above its centre lands on it. Controls under 44 px (without a hit box) dropped from 300 to 60, and those 60 are the month-grid days (44 px tall, 41 px wide at 390). The question delete asks, and "השארה" keeps it (DB). |
+| A1-10 | Players download the whole admin app (530 KB → now 630 KB, one bundle). Fix: lazy-load admin screens. | `AdminScreen` and `PlatformScreen` are `React.lazy` chunks. Staff prefetch them: at once on a device that was used by staff (a non-permission hint `sq:staff`), otherwise right after sign-in. | Players request **no** admin module; admins do. Production build and timings below. |
+| A1-18 | Match-clock −/+ have no accessible name. Batch 6 named the clock; the results-form steppers remained. | `Stepper` takes `label` → "הוספה · התקפה", "הפחתה · זיכויים" and so on, with `role=group` and a polite live value; it is disabled at its min/max. All 9 call sites are labelled. The game editor's steppers say "הוספה · שער ל<team>". | No stepper button anywhere (clock, player card, results form, game editor) is a bare "הוספה"/"הפחתה"/"−"/"+". |
+| A1-19 | Team pickers in the results form are colour-only. | Each shirt button shows its team name under it; the chosen one is outlined, bold and `aria-pressed`. | Every picker shows its team's name on both sides; 2 pressed. |
+| A1-20 | Month-grid day buttons are bare numbers, with no state. | `aria-label` "יום ג׳ 1.10 · יום משחק / אין משחק" + `aria-pressed`. | All 31 days match the pattern; the weekday is correct (1.10.2030 = Tuesday). Toggling flips `aria-pressed` and the saved `match_dates`. |
+| A1-24 | Background animations ignore "reduce motion" (2 elements: glows, pulse dots). | Under `prefers-reduced-motion` the glows, grain, pulse dots, swipe shimmer, breathing logo and stage bar stop (`animation: none`). `MotionConfig reducedMotion="user"` makes sheet slides, page changes and springs instant while keeping fades. Live is also stated in words. | 0 decorative elements animating in night and day (the original audit's own check); without the preference they still run. |
+
+N-K01 (tablet/desktop) stays **deferred**: a11 at 1024/1280/1920 still fails by design.
+
+### Accessibility review (axe-core + manual)
+
+Measured with `e2e/audit2/u07-a11y.spec.js` (axe WCAG 2.1 A/AA) on 15 screens and sheets × 2 themes at 390 px, as player and full admin. Before = commit 1e24b86; after = this batch. Raw results: `docs/ux/batch7/before/metrics.json` and `…/after/metrics.json`.
+
+| Rule | Before (nodes, 30 screen×theme) | After |
+|---|---|---|
+| color-contrast (day theme) | 97 | 0 |
+| meta-viewport (zoom disabled: `maximum-scale=1, user-scalable=no`) | 30 | 0 — pinch zoom allowed again |
+| label-content-name-mismatch (bell: name "התראות" vs visible count) | 22 | 0 — "התראות · 3 חדשות" |
+| button-name (unnamed paid switches) | 4 | 0 |
+| scrollable-region-focusable (standouts strip not reachable by keyboard; appeared once standouts existed) | 0 (not on screen) | 0 — focusable region with a name |
+| color-contrast night: unread badge white on red 3.3:1 (seen only with unread items) | not on screen | 0 — badge red #c62a10, 5.6:1 |
+| **Total** | **153** | **0** |
+| Controls under 44 px without a 44 px hit area | 300 | 60 — all month-grid days, 44 px tall but 41 px wide at 390 (36 at 320); see limitations |
+| Activity log at 390 px: sideways scroll | 251 px | 0 |
+
+Manual and keyboard checks (r07b):
+- A sheet takes focus when it opens, and the background is inert. Escape closes it and focus returns to the opener (Batch 2 stack kept).
+- A visible 3 px focus ring for keyboard only, in both themes.
+- Swipe confirmations: Enter or Space, and VoiceOver/TalkBack activation, commit; a finger tap still has to swipe. A disabled swipe can no longer be triggered from the keyboard (bug fixed).
+- Error toasts are announced assertively; other toasts politely. Field hints are linked with `aria-describedby`. The undo bar is `role=status`.
+- Colour is not the only signal: team pickers carry names; the live state and results state have words.
+
+Remaining limitations:
+- Screen-reader testing is automated: no human VoiceOver/TalkBack session on a device.
+- At 320 px the month-grid days are 44 px tall but about 36 px wide. Seven columns can't be 44 px wide without sideways scroll; this is above the WCAG 2.2 minimum of 24 px.
+- Inline-styled chips inside sheets were reviewed by axe only.
+
+### Visual consistency, Hebrew and empty states
+
+- One spacing rule for lists and stacks: `.stack` and `.list` columns are `minmax(0, 1fr)`, so long names truncate or wrap instead of widening the page. This fixed the activity-log overflow and a hidden overflow with more than 50 log rows at 320 px, found by the sweep.
+- Terminology: "חד פעמית" → "חד־פעמית" everywhere. Archived players are "בארכיון" (status, filter, log). Assistant-restricted texts say "המנהל הראשי".
+- Destructive actions reviewed: registration-question delete now confirms (keep / hide instead / delete). Player removal → archive with explanation. Round, goal and game deletion were already confirmed or undoable (Batches 4–6).
+- Empty states:
+  - An admin with no open round sees "פתחו מחזור חדש" with a button, instead of "כשהמנהל יפתח…".
+  - The lineup tab says when lineups will appear.
+  - Checked without action: no round (home/table/live), empty inbox ("שקט בינתיים"), action centre "הכל מטופל", no published results.
+  - Errors, slow or failed requests, expired sessions and uncertain saves are covered by Batch 2 (r02/a09) and pass.
+
+### Responsive layout
+
+r07b sweep at 320×568, 360×780, 375×667, 390×844 and 430×932 (night; day also at 320 and 390). It covers:
+- home, lineup, live and table;
+- admin round and players;
+- the player card (last control reachable above the bottom edge);
+- club subscription (with month grid), notifications, settings and log (with > 50 rows).
+
+It checks for no sideways scroll and no clipped buttons. **2 regressions caught and fixed during the batch:**
+- the 44 px month days forced a 344 px grid at 320 px (now flexible width, 4 px gap);
+- the log overflow above.
+
+LIVE and registration layouts are still covered by r06/u06 (Batch 6).
+
+### Performance (A1-10) — production builds, measured
+
+`npx vite build` of commit 1e24b86 vs this batch. `e2e/perf/measure-load.mjs`: cold start of a signed-in user, cache off, slow 4G (1.6 Mbps, 150 ms RTT), CPU ×4, median of 7 runs. Raw: `docs/ux/batch7/perf.json`.
+
+| | Before | After |
+|---|---|---|
+| Initial JS (raw / gzip) | 630 KB / 188 KB (one file) | 470 KB / 148 KB + admin chunk 160 KB / 42 KB (staff only) |
+| Player: JS transferred | 184 KB | 145 KB (−21 %) |
+| Player: app ready (dock visible) | 1 882 ms | 1 677 ms (−11 %) |
+| Admin: JS transferred | 184 KB | 188 KB |
+| Admin: admin screen visible | 2 376 ms | 2 243 ms (no regression: prefetched in parallel) |
+
+**Reviewed, no change:**
+- Polling is already disciplined: no requests while hidden or offline, none during writes; the live screen uses 8 s, background refresh uses its own interval. Synchronization was not reduced.
+- The remaining large dependencies (react-dom 181 KB, motion 137 KB) are core to the UI. Replacing them would be a redesign.
+- Sounds (252 KB) load only on the clock.
+- Google Fonts stay as they are: one stylesheet, `display=swap`.
+
+No speculative optimisations.
+
+### Tests and results
+
+New:
+- `r07-player-history.spec.js`: 3 tests, 20 checks (part 1).
+- `r07b-a11y-polish.spec.js`: 12 tests — one per finding, plus keyboard/screen reader, swipe and the responsive sweep.
+- `u07-a11y.spec.js`: measurement.
+- `e2e/perf/measure-load.mjs`.
+
+**Adapted (behaviour or layout approved in this batch, assertions kept):**
+- Baseline 08 deletes the rejected join request through "הסרה מהמועדון". It is still a permanent delete with a swipe, now with "אין לו היסטוריה במועדון" asserted.
+- Baseline 05 taps the bench header text instead of a corner point that now lies inside the "מבחוץ" button's 44 px touch area.
+
+**Results (2026-12-08; final full runs on the final code):**
+
+| Suite | Passed | Failed | Classification |
+|---|---|---|---|
+| Baseline (original audit 1) | **99/99** | 0 | passed (also 99/99 in the previous full run) |
+| Expanded audit + remediation Batches 1–7 (152 tests) | **147** | 5 | 3 × a11 at 1024/1280/1920 = **N-K01, deferred**. 1 × WebKit = **blocked by the environment** (not tested; WebKit can't run on this host). 1 × a01 = **intermittent, cause not established** (see below). |
+| Business-state checks (persisted DB state) | **677/682** | 5 | all 5 = N-K01 (deferred) |
+| r07 (player history) | 3/3, 20/20 checks | — | passed |
+| r07b (Batch 7 findings, a11y, responsive) | 12/12, 37/37 checks | — | passed |
+| u07 (measurement) | 2/2 | — | axe 0 violations after (153 before) |
+
+The previous full audit run on the same code (except the badge colour and the standouts region) was **148/152**: N-K01 ×3 + WebKit only; a01 passed.
+
+**a01 intermittent failure (investigated, not hidden).** In the last full run the first test of the suite (a01, first-time admin) failed once. Playwright reported "Element is not attached to the DOM" while scrolling to "לא עכשיו" on the push offer after opening registration. It passed in the previous full run, in 3 isolated runs, and in 1 isolated run with Vite's dependency cache cleared (to test a cold dev-server reload caused by the new lazy admin chunk — not reproduced). The trace was overwritten by the reruns. Classified as **intermittent, unresolved**. The assertion was not changed.
+
+
 ## Maintenance items (production, not part of any batch; nothing changed)
 
 - **M1 · Stale team seat (data).** In production one registration in a closed July 2026 round (status `stats_published`) is `standby` while the player still holds a team place. Probably from before the cancel/standby paths released team seats. Harmless for current rounds; affects only that round's historic lineup display. Fix = a one-row correction after you decide which is right (was the player on the team or not?).
@@ -505,18 +629,18 @@ Player statistics (goals, assists, appearances, standings) are all computed from
 
 ## Outstanding decisions (need your approval)
 
-1. **Restore one credit to שי סימקוביץ** (lost with "מחזור 3", see "Lost October credits"). The correction script is ready and verified on a copy (`db/corrections/2026-12-credit-machzor3.sql`); not applied. The 4.12 manual change (2 → 1) may have been a deliberate reconciliation — please confirm before it runs. דור פייבל's credit was already given back by hand on 27.9 — no action proposed.
-2. **Reopening published results by assistants.** Implemented as allowed (D1 puts results and stage changes with assistants), always behind the informed confirmation. Say if un-publishing should be full-admin only.
+1. **Credit correction for שי סימקוביץ — pending your explicit decision** (2026-12-08: do not execute now). Script ready and unchanged: `db/corrections/2026-12-credit-machzor3.sql`. Run it only if you confirm that the 4.12 manual change (2 → 1) was not a reconciliation of this credit.
+2. **Applying migrations 019–024 to production** — prepared and verified on copies, not applied (needs your go-ahead and a maintenance window, after a backup).
 
-(Decided 2026-12-07: senior classification full-admin only; assistants' activity log = matchday history, filtered on the server; registration controls in the header. Earlier: senior priority keeps registration order; payment-requested cancellations stay with the admin; months without deadline — warn and let the admin set one; queue notices before lineups — consolidated with a delayed push.)
+(Decided 2026-12-08: assistants may reopen/republish results with the existing safeguards; removing a player archives them. Decided 2026-12-07: senior classification full-admin only; assistants' activity log = matchday history; registration controls in the header.)
 
-## Findings by status (52, after Batch 6)
+## Findings by status (52, after Batch 7)
 
 | Status | Count | Findings |
 |---|---|---|
-| Verified (fixed + regression test) | 43 | Batches 1–6 (see table) |
-| Pending — Batch 7 (polish, a11y) | 8 | A1-07, A1-08, A1-09, A1-18 (clock −/+ now named; results-form steppers remain), A1-19, A1-20, A1-24, A1-10 |
-| Deferred | 1 | N-K01 (no desktop redesign) |
+| Verified (fixed + regression test) | 51 | Batches 1–7 (see table) |
+| Deferred | 1 | N-K01 (tablet/desktop layout — no desktop redesign; a11 at ≥ 1024 px fails by design) |
+| Pending | 0 | — |
 
 ## D1 — permission matrix (approved 2026-12-06; implemented in Batch 5)
 

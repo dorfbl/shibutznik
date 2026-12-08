@@ -167,7 +167,7 @@ function PlayerSheet({ player, onClose }) {
               <div className="grow" style={{ margin: "0 12px", height: 6, borderRadius: 3, background: "var(--slab-2)", overflow: "hidden" }}>
                 <motion.div animate={{ width: `${(r[k] / 20) * 100}%` }} style={{ height: "100%", background: "var(--volt)" }} />
               </div>
-              <Stepper value={r[k]} min={1} max={20} onChange={(v) => setR({ ...r, [k]: v })} />
+              <Stepper value={r[k]} min={1} max={20} onChange={(v) => setR({ ...r, [k]: v })} label={label} />
             </div>
           ))}
           {dirty && <Btn className="primary block" onClick={() => save(r, "הדירוג נשמר")}>שמירת דירוג</Btn>}
@@ -196,7 +196,7 @@ function PlayerSheet({ player, onClose }) {
               granted meanwhile the server refuses (409) instead of overwriting
               it, and a retried request can never grant twice. */}
           {money
-            ? <Stepper value={player.credits} min={0} max={50} onChange={(v) => save({ credits: v, expectCredits: player.credits, creditReason: "עדכון ידני" }, v > player.credits ? "נוסף זיכוי" : "הורד זיכוי").then((ok) => { if (ok) loadHistory(); })} />
+            ? <Stepper value={player.credits} min={0} max={50} label="זיכויים" onChange={(v) => save({ credits: v, expectCredits: player.credits, creditReason: "עדכון ידני" }, v > player.credits ? "נוסף זיכוי" : "הורד זיכוי").then((ok) => { if (ok) loadHistory(); })} />
             : <b className="num">{player.credits}</b>}
         </div>
         {history.length > 0 && (

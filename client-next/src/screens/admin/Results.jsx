@@ -134,13 +134,14 @@ function GameForm({ pitch, onDone }) {
     <div className="stack" style={{ justifyItems: "center", minWidth: 0 }}>
       <div className="row wrap" style={{ justifyContent: "center", gap: 6 }}>
         {pitch.teams.map((t) => (
-          <button key={t.id} onClick={() => setTeam(t.id)} aria-label={t.color_name} aria-pressed={teamId === t.id} style={{ padding: 4, borderRadius: 12, background: teamId === t.id ? "var(--volt-dim)" : "transparent", outline: teamId === t.id ? "2px solid var(--volt)" : "none" }}>
+          // A1-19: every shirt carries its name (not colour alone); the chosen one is outlined and bold.
+          <button key={t.id} type="button" className="team-pick" onClick={() => setTeam(t.id)} aria-pressed={teamId === t.id}>
             <Shirt color={t.color_hex} size={30} />
+            <small>{t.color_name}</small>
           </button>
         ))}
       </div>
-      <b style={{ overflowWrap: "anywhere", textAlign: "center" }}>{pitch.teams.find((t) => t.id === teamId)?.color_name}</b>
-      <Stepper value={goalsVal} onChange={setGoals} max={30} />
+      <Stepper value={goalsVal} onChange={setGoals} max={30} label={`שערים · ${pitch.teams.find((t) => t.id === teamId)?.color_name || ""}`} />
     </div>
   );
   return (
@@ -241,9 +242,9 @@ function GameEditor({ pitch, game, n, match, goals, onUndo, onDone }) {
       <Shirt color={t?.color_hex} size={34} />
       <b style={{ overflowWrap: "anywhere", textAlign: "center" }}>{t?.color_name}</b>
       <div className="stepper">
-        <button type="button" aria-label="הפחתה" disabled={!value} onClick={() => lower(t.id)}>−</button>
+        <button type="button" aria-label={`הפחתה · שער של ${t?.color_name || ""}`} disabled={!value} onClick={() => lower(t.id)}>−</button>
         <output><Flip value={value} plain /></output>
-        <button type="button" aria-label="הוספה" onClick={() => setAdding({ teamId: t.id, mode: "raise" })}>+</button>
+        <button type="button" aria-label={`הוספה · שער ל${t?.color_name || ""}`} onClick={() => setAdding({ teamId: t.id, mode: "raise" })}>+</button>
       </div>
     </div>
   );

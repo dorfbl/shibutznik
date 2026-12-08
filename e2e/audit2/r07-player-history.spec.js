@@ -55,7 +55,7 @@ test("archiving a player with history keeps results, goals, standings, stats and
   const x = await newPlayer("רועי ארכיון");
   await approve(x);
   // A played, published round: x scores one and assists one.
-  const m = await round("R07 היסטוריה", "2029-08-05", { teams: 2, size: 2 });
+  const m = await round("R07 היסטוריה", "2029-10-07", { teams: 2, size: 2 });
   const others = await oneTimers(W().ones.slice(0, 3), 0);
   for (const p of [x, ...others]) await register(m, p);
   await a("POST", `/api/admin/matches/${m.id}/autobalance`);
@@ -75,7 +75,7 @@ test("archiving a player with history keeps results, goals, standings, stats and
   await patchMatch(m.id, { status: "stats_published" });
   // Still open: a registration in an upcoming round, credits, an unresolved
   // refund, and a subscription month.
-  const next = await round("R07 הבא", "2029-08-12", { teams: 2, size: 2 });
+  const next = await round("R07 הבא", "2029-10-14", { teams: 2, size: 2 });
   await register(next, x);
   await q("UPDATE players SET credits = 2 WHERE id = $1", [x.id]);
   await q(`INSERT INTO financial_items (org_id, player_id, player_name, kind, amount, match_title, match_date)
@@ -162,7 +162,7 @@ test("UI: 'הסרה מהמועדון' explains what is kept and what stays open,
   test.setTimeout(60_000);
   const x = await newPlayer("שירה ארכיון");
   await approve(x);
-  const m = await round("R07 ממשק", "2029-08-19", { teams: 2, size: 2 });
+  const m = await round("R07 ממשק", "2029-10-21", { teams: 2, size: 2 });
   await register(m, x);
   await login(page, W().admin.phone);
   await page.locator("nav.dock button", { hasText: "ניהול" }).click();

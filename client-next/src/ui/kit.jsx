@@ -109,7 +109,11 @@ export function SwipeCommit({ label, onCommit, danger = false, disabled = false,
         style={{ x }}
         onDragEnd={end}
         aria-label={label}
-        onKeyDown={(e) => { if (e.key === "Enter") { x.set(rtl ? -max : max); end(); } }}
+        disabled={disabled || busy}
+        // Keyboard (Enter / Space) and assistive tech (VoiceOver, TalkBack)
+        // activate the button without a pointer — that is the same deliberate
+        // act as the swipe. A finger tap (detail ≥ 1) still has to swipe.
+        onClick={(e) => { if (e.detail === 0 && !disabled && !busy) { x.set(rtl ? -max : max); end(); } }}
         whileTap={{ scale: 1.08 }}
       >
         {busy ? <Loader2 className="spin" size={24} /> : <motion.span style={{ rotate, display: "grid" }}>{icon || <Ball />}</motion.span>}
@@ -191,12 +195,15 @@ export function Layers() {
   const { toasts, celebration, confirmState, setConfirmState } = useApp();
   return (
     <>
+      {/* Errors are announced at once (assertive); other toasts politely. */}
+      <div className="sr" aria-live="assertive" aria-atomic="true">{toasts.filter((t) => t.type === "error").map((t) => t.text).at(-1) || ""}</div>
       <div className="toasts" aria-live="polite">
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div
               key={t.id}
               className={`toast ${t.type}`}
+              aria-hidden={t.type === "error" ? true : undefined}
               initial={{ y: -40, opacity: 0, scale: 0.9 }}
               animate={{ y: 0, opacity: 1, scale: 1 }}
               exit={{ y: -30, opacity: 0, scale: 0.95 }}
@@ -278,8 +285,9 @@ export function burst(color) {
 export function Field({ label, value, onChange, type = "text", hint, inputMode, maxLength, autoFocus, onEnter, as, children, suffix, ...rest }) {
   const id = useId();
   const filled = value !== undefined && value !== null && String(value) !== "";
+  const hintId = hint ? `${id}-hint` : undefined;
   const common = {
-    id, value: value ?? "", autoFocus,
+    id, value: value ?? "", autoFocus, "aria-describedby": hintId,
     onChange: (e) => onChange?.(e.target.value),
     onKeyDown: (e) => { if (e.key === "Enter" && onEnter) onEnter(); },
     ...rest
@@ -291,14 +299,15 @@ export function Field({ label, value, onChange, type = "text", hint, inputMode, 
           : <input {...common} type={type} inputMode={inputMode} maxLength={maxLength} placeholder=" " />}
       <span>{label}</span>
       {suffix && <div className="suffix">{suffix}</div>}
-      {hint && <small className="hint">{hint}</small>}
+      {hint && <small className="hint" id={hintId}>{hint}</small>}
     </label>
   );
 }
 
-export function Toggle({ on, onChange, label, sub }) {
+// `ariaLabel` names a switch that has no visible label (e.g. "שולם · <name>" in a list row).
+export function Toggle({ on, onChange, label, sub, ariaLabel }) {
   return (
-    <button type="button" className={`toggle ${on ? "on" : ""}`} onClick={() => { haptic(8); onChange(!on); }} role="switch" aria-checked={Boolean(on)}>
+    <button type="button" className={`toggle ${on ? "on" : ""}`} onClick={() => { haptic(8); onChange(!on); }} role="switch" aria-checked={Boolean(on)} aria-label={ariaLabel || undefined}>
       <span className="grow" style={{ textAlign: "start" }}>
         <b style={{ display: "block", fontWeight: 700 }}>{label}</b>
         {sub && <small className="muted">{sub}</small>}
@@ -322,12 +331,15 @@ export function Seg({ value, onChange, options, layoutId }) {
   );
 }
 
-export function Stepper({ value, onChange, min = 0, max = 99 }) {
+// `label` says what is being counted, so the buttons are announced as
+// "הוספה · התקפה" rather than a bare "הוספה" (A1-18).
+export function Stepper({ value, onChange, min = 0, max = 99, label }) {
+  const named = (verb) => (label ? `${verb} · ${label}` : verb);
   return (
-    <div className="stepper">
-      <button type="button" onClick={() => { haptic(6); onChange(Math.max(min, value - 1)); }} aria-label="הפחתה">−</button>
-      <output><Flip value={value} plain /></output>
-      <button type="button" onClick={() => { haptic(6); onChange(Math.min(max, value + 1)); }} aria-label="הוספה">+</button>
+    <div className="stepper" role="group" aria-label={label || undefined}>
+      <button type="button" disabled={value <= min} onClick={() => { haptic(6); onChange(Math.max(min, value - 1)); }} aria-label={named("הפחתה")}>−</button>
+      <output aria-live="polite"><Flip value={value} plain /></output>
+      <button type="button" disabled={value >= max} onClick={() => { haptic(6); onChange(Math.min(max, value + 1)); }} aria-label={named("הוספה")}>+</button>
     </div>
   );
 }

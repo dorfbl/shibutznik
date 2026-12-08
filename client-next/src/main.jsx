@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { Home, Shirt as ShirtIcon, Radio, Trophy, Gauge, Bell, Building2, WifiOff } from "lucide-react";
 import "./styles.css";
 import { AppProvider, haptic, useApp } from "./lib/store.jsx";
@@ -12,8 +12,15 @@ import { LiveScreen } from "./screens/Live.jsx";
 import { StatsScreen } from "./screens/Stats.jsx";
 import { ProfileSheet } from "./screens/Profile.jsx";
 import { InboxSheet, useTodos } from "./screens/Inbox.jsx";
-import { AdminScreen } from "./screens/admin/Admin.jsx";
-import { PlatformScreen } from "./screens/Platform.jsx";
+// A1-10: the admin and platform screens are loaded only by staff, on first
+// use (players never download them). Staff prefetch them right after sign-in
+// so opening ניהול stays instant.
+const loadAdmin = () => import("./screens/admin/Admin.jsx");
+const AdminScreen = lazy(() => loadAdmin().then((m) => ({ default: m.AdminScreen })));
+// Staff on this device (a hint only, not a permission): start loading the
+// admin code at once, in parallel with the first data request.
+try { if (localStorage.getItem("sq:staff") === "1") loadAdmin().catch(() => {}); } catch { /* storage blocked */ }
+const PlatformScreen = lazy(() => import("./screens/Platform.jsx").then((m) => ({ default: m.PlatformScreen })));
 import { findAssignment, liveOpen } from "./lib/rules.js";
 import { onTabBack, pushTab, replaceTab } from "./lib/backstack.js";
 
@@ -42,6 +49,11 @@ function Shell() {
   const [inboxOpen, setInboxOpen] = useState(false);
   const todos = useTodos({ goTab: (t) => { setInboxOpen(false); setTab(t); } });
 
+  useEffect(() => {
+    if (!data) return;
+    try { if (isStaff) localStorage.setItem("sq:staff", "1"); else localStorage.removeItem("sq:staff"); } catch { /* storage blocked */ }
+    if (isStaff) loadAdmin().catch(() => {});
+  }, [isStaff, data]);
   useEffect(() => {
     const mark = () => localStorage.setItem("sq:active", String(Date.now()));
     mark();
@@ -90,7 +102,7 @@ function Shell() {
         {user.is_platform_admin && (
           <button className="round-btn" onClick={() => setTab("platform")} aria-label="ניהול מועדונים"><Building2 size={20} /></button>
         )}
-        <button className="round-btn" onClick={() => { setInboxOpen(true); haptic(8); }} aria-label="התראות">
+        <button className="round-btn" onClick={() => { setInboxOpen(true); haptic(8); }} aria-label={unread > 0 ? `התראות · ${unread > 9 ? "9+" : unread} חדשות` : "התראות"}>
           <Bell size={20} />
           {unread > 0 && <span className="dot">{unread > 9 ? "9+" : unread}</span>}
         </button>
@@ -108,8 +120,12 @@ function Shell() {
           {current === "squad" && <SquadScreen />}
           {current === "live" && <LiveScreen />}
           {current === "stats" && <StatsScreen />}
-          {current === "admin" && isStaff && <AdminScreen />}
-          {current === "platform" && <PlatformScreen />}
+          {(current === "admin" || current === "platform") && (
+            <Suspense fallback={<div className="screen" aria-busy="true"><p className="muted center" role="status">טוען…</p></div>}>
+              {current === "admin" && isStaff && <AdminScreen />}
+              {current === "platform" && <PlatformScreen />}
+            </Suspense>
+          )}
         </motion.main>
       </AnimatePresence>
 
@@ -133,11 +149,15 @@ function Shell() {
 
 function Root() {
   return (
+    // A1-24: with "reduce motion" on, Motion skips movement (slides, springs,
+    // the page change) and keeps fades, so feedback stays without motion.
+    <MotionConfig reducedMotion="user">
     <AppProvider>
       <Stadium />
       <Shell />
       <Layers />
     </AppProvider>
+    </MotionConfig>
   );
 }
 

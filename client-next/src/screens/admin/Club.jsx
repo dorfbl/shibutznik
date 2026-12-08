@@ -107,7 +107,7 @@ function Subscription() {
             <div className="row between">
               <b>מחיר למשחק</b>
               <div className="row">
-                <Stepper value={price} min={0} max={500} onChange={setPrice} />
+                <Stepper value={price} min={0} max={500} onChange={setPrice} label="מחיר למשחק" />
                 {price !== sub.price_per_match && <Btn className="primary sm icon" aria-label="שמירה" onClick={() => run(() => patch(`/api/admin/subscriptions/${sub.id}`, { pricePerMatch: price }), { reload: false, ok: "המחיר עודכן" })}><Check size={16} /></Btn>}
               </div>
             </div>
@@ -158,7 +158,7 @@ function Subscription() {
                   </small>
                 </span>
                 <span className={`chip ${STATE_TONE[s.payment_state]}`}>{STATE_LABEL[s.payment_state]}</span>
-                <Toggle on={s.paid} onChange={(v) => setPaid(s, v)} label="" />
+                <Toggle on={s.paid} onChange={(v) => setPaid(s, v)} label="" ariaLabel={`שולם · ${s.player_name}`} />
                 {!s.paid && <PaymentLinkButton name={s.player_name} path={`/api/admin/subscriptions/${sub.id}/signups/${s.id}/payment-link`} />}
                 {!s.paid && <a className="btn ghost xs" href={whatsApp(s.player_phone, `היי ${s.player_name.split(" ")[0]}, המנוי ל${monthLabel(sub.year, sub.month)} מוכן. לתשלום: ${shekel(s.amount_due)} 🙏`)} target="_blank" rel="noreferrer">וואטסאפ</a>}
               </div>
@@ -345,6 +345,7 @@ function nextMonth(subs) {
   return { y, m };
 }
 
+const HE_DAYS_LONG = ["יום א׳", "יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת"];
 function MonthGrid({ year, month, marked, onToggle }) {
   const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
   const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -355,7 +356,9 @@ function MonthGrid({ year, month, marked, onToggle }) {
       {Array.from({ length: days }).map((_, i) => {
         const iso = `${year}-${String(month).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
         const on = marked.includes(iso);
-        return <motion.button key={iso} whileTap={{ scale: 0.85 }} className={on ? "on" : ""} onClick={() => onToggle(iso)}>{i + 1}</motion.button>;
+        // A1-20: announced as a date with its state, e.g. "יום א׳ 4.9 · יום משחק".
+        const wd = HE_DAYS_LONG[(first + i) % 7];
+        return <motion.button key={iso} whileTap={{ scale: 0.85 }} className={on ? "on" : ""} aria-pressed={on} aria-label={`${wd} ${i + 1}.${month} · ${on ? "יום משחק" : "אין משחק"}`} onClick={() => onToggle(iso)}>{i + 1}</motion.button>;
       })}
     </div>
   );
@@ -364,7 +367,7 @@ function MonthGrid({ year, month, marked, onToggle }) {
 /* ═══ Notifications ═══ */
 const TEMPLATES = [
   ["reg_members", "הרשמה למנויים", "נפתחה הרשמה למנויים", "מנויים יקרים, כנסו לאפליקציה ואשרו הגעה למחזור הבא.", "members"],
-  ["reg_all", "הרשמה לחד־פעמיים", "נפתחה הרשמה לכניסה חד פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד פעמית.", "one_timers"],
+  ["reg_all", "הרשמה לחד־פעמיים", "נפתחה הרשמה לכניסה חד־פעמית", "נפתחה ההרשמה למחזור הקרוב לכניסה חד־פעמית.", "one_timers"],
   ["squad", "הרכבים פורסמו", "ההרכבים פורסמו", "ההרכבים למחזור הקרוב פורסמו. כנסו לראות באיזה מגרש וקבוצה אתם.", "match"],
   ["roster", "רשימת נרשמים", "רשימת הנרשמים פורסמה", "רשימת הנרשמים למחזור הקרוב פורסמה. כנסו לראות מי מגיע.", "match"],
   ["pay", "תזכורת תשלום", "תזכורת תשלום", "תזכורת ידידותית להשלים את התשלום למחזור הקרוב 🙏", "unpaid_round"],
@@ -414,7 +417,7 @@ function Notifications() {
         <div className="slab flat tight stack">
           <div className="kicker"><Clock size={13} /> או לתזמן</div>
           <Field label="מתי" type="datetime-local" value={when} onChange={setWhen} />
-          <div className="row between"><span>חזרה כל (שעות, 0 = פעם אחת)</span><Stepper value={repeat} min={0} max={720} onChange={setRepeat} /></div>
+          <div className="row between"><span>חזרה כל (שעות, 0 = פעם אחת)</span><Stepper value={repeat} min={0} max={720} onChange={setRepeat} label="חזרה כל (שעות)" /></div>
           <Btn className="block" disabled={!title.trim() || !body.trim() || !when} onClick={async () => {
             const r = await run(() => post("/api/admin/notifications/schedule", { title, body, audienceType: aud, audienceParams: params, audienceLabel: label, sendAt: new Date(when).toISOString(), repeatEveryHours: repeat || null }), { reload: false, ok: "תוזמן ⏰" });
             if (r) { setTitle(""); setBody(""); setWhen(""); }
@@ -553,7 +556,7 @@ function PaymentLinks({ value, onSave }) {
 }
 
 function Questions() {
-  const { admin, run } = useApp();
+  const { admin, run, confirm } = useApp();
   const [adding, setAdding] = useState(false);
   const qs = admin.registrationQuestions || [];
   const TYPES = [["text", "טקסט"], ["radio", "בחירה"], ["dropdown", "רשימה"], ["multiselect", "רב־בחירה"], ["scale", "סולם"]];
@@ -567,7 +570,12 @@ function Questions() {
             <Btn className="ghost xs icon" disabled={i === 0} aria-label="למעלה" onClick={() => run(() => post(`/api/admin/registration-questions/${q.id}/move`, { direction: "up" }), { reload: false })}><ArrowUp size={13} /></Btn>
             <Btn className="ghost xs icon" disabled={i === qs.length - 1} aria-label="למטה" onClick={() => run(() => post(`/api/admin/registration-questions/${q.id}/move`, { direction: "down" }), { reload: false })}><ArrowDown size={13} /></Btn>
             <Btn className="ghost xs" onClick={() => run(() => patch(`/api/admin/registration-questions/${q.id}`, { active: !q.active }), { reload: false })}>{q.active ? "הסתרה" : "הצגה"}</Btn>
-            <Btn className="ghost xs icon" aria-label="מחיקה" onClick={() => run(() => del(`/api/admin/registration-questions/${q.id}`), { reload: false })}><Trash2 size={13} /></Btn>
+            <Btn className="ghost xs icon" aria-label={`מחיקת השאלה ${q.label}`} onClick={async () => {
+              // Deleting a question also drops its answers from the players' cards — ask first (hiding keeps them).
+              const answer = await confirm({ title: "למחוק את השאלה?", text: `"${q.label}" — גם התשובות שכבר נאספו יימחקו. אפשר להסתיר אותה במקום — התשובות נשמרות.`, danger: true, swipe: false, confirmLabel: "מחיקה", cancelLabel: "השארה", altLabel: q.active ? "הסתרה במקום מחיקה" : undefined });
+              if (answer === "alt") run(() => patch(`/api/admin/registration-questions/${q.id}`, { active: false }), { reload: false, ok: "השאלה הוסתרה" });
+              else if (answer) run(() => del(`/api/admin/registration-questions/${q.id}`), { reload: false, ok: "השאלה נמחקה" });
+            }}><Trash2 size={13} /></Btn>
           </div>
         ))}
         {!qs.length && <p className="muted center">אין עדיין שאלות</p>}
@@ -590,7 +598,7 @@ function QuestionSheet({ open, onClose, types }) {
         {withOptions && <Field label="אפשרויות (שורה לכל אחת)" as="textarea" value={q.options} onChange={(v) => setQ({ ...q, options: v })} />}
         {q.type === "scale" && (
           <>
-            <div className="row between"><b>מ־</b><Stepper value={q.scaleMin} min={0} max={q.scaleMax - 1} onChange={(v) => setQ({ ...q, scaleMin: v })} /><b>עד</b><Stepper value={q.scaleMax} min={q.scaleMin + 1} max={10} onChange={(v) => setQ({ ...q, scaleMax: v })} /></div>
+            <div className="row between"><b>מ־</b><Stepper value={q.scaleMin} min={0} max={q.scaleMax - 1} onChange={(v) => setQ({ ...q, scaleMin: v })} label="סולם מ־" /><b>עד</b><Stepper value={q.scaleMax} min={q.scaleMin + 1} max={10} onChange={(v) => setQ({ ...q, scaleMax: v })} label="סולם עד" /></div>
             <div className="row"><div className="grow"><Field label="תווית נמוך" value={q.scaleMinLabel} onChange={(v) => setQ({ ...q, scaleMinLabel: v })} /></div><div className="grow"><Field label="תווית גבוה" value={q.scaleMaxLabel} onChange={(v) => setQ({ ...q, scaleMaxLabel: v })} /></div></div>
           </>
         )}
