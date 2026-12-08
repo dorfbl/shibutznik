@@ -59,10 +59,19 @@ test("B8S two months: pay before, never, late; change-over once; roles untouched
   await register(past, never);
   await q("UPDATE matches SET status = 'stats_published' WHERE id = $1", [past.id]);
   const oldRegBefore = JSON.stringify(await reg(past.id, never));
+  // A round nobody closed whose date has passed (as found in production: an October round still "teams_draft").
+  const stale = await round("B8 ישן פתוח", "2026-11-01", { teams: 2, size: 2 });
+  await register(stale, never);
+  const staleBefore = JSON.stringify(await reg(stale.id, never));
+  // A member whose seat was approved as paid by the old app (logged approval, no cash marker) — e.g. during a rollback.
+  const oldApp = W().members[4];
+  await setPlayer(oldApp, { is_monthly_member: true });
   const [cashP, credP] = await oneTimers(W().ones.slice(10, 12), 0);
   await q("UPDATE players SET credits = 1 WHERE id = $1", [credP.id]);
   const m = await round("B8 מנוי", "2031-07-06", { teams: 3, size: 2 });
-  for (const p of [early, never, late, nextOnly, cashP, credP]) await register(m, p);
+  for (const p of [early, never, late, nextOnly, cashP, credP, oldApp]) await register(m, p);
+  const oldReg = await reg(m.id, oldApp);
+  await q(`INSERT INTO audit_log (org_id, action, entity_type, entity_id, before_value, after_value) VALUES ($1, 'admin_update_registration', 'registration', $2, '{"payment_confirmed": false}', '{"payment_confirmed": true}')`, [W().org, oldReg.id]);
   await a("PATCH", `/api/admin/registrations/${(await reg(m.id, cashP)).id}`, { payment_confirmed: true });
   await a("POST", `/api/admin/matches/${m.id}/autobalance`);
   await patchMatch(m.id, { status: "teams_draft" });
@@ -94,6 +103,9 @@ test("B8S two months: pay before, never, late; change-over once; roles untouched
   state("B8-05 idempotent: repeated ticks change and tell nothing more", "1 · 1",
     `${(await notices(never, { kind: "payment_request", matchId: m.id })).length} · ${(await q("SELECT COUNT(*)::int AS n FROM audit_log WHERE action = 'subscription_coverage_removed' AND entity_id = $1", [neverReg.id]))[0].n}`);
   state("B8-05 historical round untouched", oldRegBefore, JSON.stringify(await reg(past.id, never)));
+  state("B8-05 an open round whose date has passed is history: untouched", staleBefore, JSON.stringify(await reg(stale.id, never)));
+  state("B8-05 a payment the old app approved (logged) is money received: kept, marked cash, no notice", "true · true · 0",
+    `${(await reg(m.id, oldApp)).payment_confirmed} · ${(await reg(m.id, oldApp)).paid_cash} · ${(await notices(oldApp, { kind: "payment_request", matchId: m.id })).length}`);
   state("B8-05 actual cash and credit payments untouched", "true · true · true · true",
     `${(await reg(m.id, cashP)).payment_confirmed} · ${(await reg(m.id, cashP)).paid_cash} · ${(await reg(m.id, credP)).payment_confirmed} · ${(await reg(m.id, credP)).paid_with_credit}`);
   const preview = await a("GET", `/api/admin/matches/${m.id}/delete-preview`);
@@ -115,8 +127,8 @@ test("B8S two months: pay before, never, late; change-over once; roles untouched
   const del = await a("DELETE", `/api/admin/matches/${m.id}`, { confirm: true }, { raw: true });
   made.splice(made.indexOf(m.id), 1);
   const fi = await q("SELECT player_id, kind FROM financial_items WHERE match_id = $1 ORDER BY kind", [m.id]);
-  state("B8-05 deletion: cash payer → one item; paid-twice → its existing item only; covered members → none; credit restored", "200 · 2 · cash 1 · double 1 · members 0 · credit 1",
-    `${del.status} · ${fi.length} · cash ${fi.filter((x) => x.kind === "deleted_round_payment" && x.player_id === cashP.id).length} · double ${fi.filter((x) => x.kind === "double_payment").length} · members ${fi.filter((x) => [early.id, late.id, nextOnly.id].includes(x.player_id)).length} · credit ${Number((await one("SELECT credits FROM players WHERE id = $1", [credP.id])).credits)}`);
+  state("B8-05 deletion: cash payers → one item each; paid-twice → its existing item only; covered members → none; credit restored", "200 · 3 · cash 2 · double 1 · members 0 · credit 1",
+    `${del.status} · ${fi.length} · cash ${fi.filter((x) => x.kind === "deleted_round_payment" && [cashP.id, oldApp.id].includes(x.player_id)).length} · double ${fi.filter((x) => x.kind === "double_payment").length} · members ${fi.filter((x) => [early.id, late.id, nextOnly.id].includes(x.player_id)).length} · credit ${Number((await one("SELECT credits FROM players WHERE id = $1", [credP.id])).credits)}`);
   await q("DELETE FROM financial_items WHERE match_id = $1", [m.id]);
 
   // August: its own deadline later; the July change-over didn't touch it.

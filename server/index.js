@@ -1614,7 +1614,7 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
         `SELECT r.id, r.match_id, r.paid_with_credit, m.title, m.match_date, m.one_time_price, p.full_name
          FROM registrations r JOIN matches m ON m.id = r.match_id JOIN players p ON p.id = r.player_id
          WHERE r.player_id = $1 AND r.org_id = $2 AND r.payment_confirmed AND (r.paid_cash OR r.paid_with_credit)
-           AND r.status IN ('attending', 'payment_pending', 'standby') AND m.status = ANY($3::match_status[])`,
+           AND r.status IN ('attending', 'payment_pending', 'standby') AND m.status = ANY($3::match_status[]) AND m.match_date >= ${TODAY_IL_SQL}`,
         [signup.player_id, orgId, OPEN_ROUND_STATUSES]
       );
       for (const r of both) {
@@ -4502,13 +4502,16 @@ async function rebalanceOpenRounds(orgId) {
 // Paying the subscription later restores the coverage through the normal
 // queue (members are covered), which also removes the open payment request.
 const OPEN_ROUND_STATUSES = ["draft", "teams_draft", "teams_published"];
+// A round whose date has passed is history even if nobody closed it (found in
+// the production rehearsal: an October round still in "teams_draft").
+const TODAY_IL_SQL = "(now() AT TIME ZONE 'Asia/Jerusalem')::date";
 async function reconcileSubscriptionCoverage(orgId = null) {
   const { rows } = await query(
     `SELECT DISTINCT r.match_id FROM registrations r
      JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
      WHERE ($1::uuid IS NULL OR r.org_id = $1) AND r.payment_confirmed AND NOT r.paid_cash AND NOT r.paid_with_credit
        AND NOT p.is_monthly_member AND r.status IN ('attending', 'payment_pending', 'standby')
-       AND m.status = ANY($2::match_status[])`,
+       AND m.status = ANY($2::match_status[]) AND m.match_date >= ${TODAY_IL_SQL}`,
     [orgId, OPEN_ROUND_STATUSES]
   );
   for (const { match_id: matchId } of rows) {
@@ -4516,6 +4519,20 @@ async function reconcileSubscriptionCoverage(orgId = null) {
       const pushes = await withClient(async (client) => {
         const match = await lockMatch(client, matchId);
         if (!match || !OPEN_ROUND_STATUSES.includes(match.status)) return [];
+        const { rows: current } = await client.query(`SELECT $1::date >= ${TODAY_IL_SQL} AS ok`, [match.match_date]);
+        if (!current[0].ok) return [];
+        // A payment an admin approved is money received, whichever app version
+        // approved it (e.g. the old app during a rollback): mark it as such
+        // before deciding what was only subscription coverage (same evidence
+        // rule as migration 025).
+        await client.query(
+          `UPDATE registrations r SET paid_cash = true
+           WHERE r.match_id = $1 AND r.payment_confirmed AND NOT r.paid_cash AND NOT r.paid_with_credit
+             AND EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_id = r.id
+               AND (a.action = 'payment_confirmed' OR (a.action = 'admin_update_registration'
+                    AND (a.after_value->>'payment_confirmed') = 'true' AND (a.before_value->>'payment_confirmed') = 'false')))`,
+          [matchId]
+        );
         const { rows: lost } = await client.query(
           `UPDATE registrations r SET payment_confirmed = false
            FROM players p
