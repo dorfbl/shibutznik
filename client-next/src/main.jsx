@@ -26,6 +26,29 @@ import { onTabBack, pushTab, replaceTab } from "./lib/backstack.js";
 
 const IDLE_MS = 60 * 60 * 1000;
 
+// A screen whose code can't be loaded — a new version was deployed and the
+// old file is gone, or the network dropped while opening it — must not take
+// the whole app down (React would unmount everything). The rest of the app
+// stays usable; a refresh loads the current version.
+class ScreenBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { failed: null }; }
+  static getDerivedStateFromError(error) { return { failed: error || true }; }
+  componentDidCatch(error) { console.error("screen failed", error); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    const loading = /dynamically imported module|Importing a module script failed|error loading dynamically|Failed to fetch|Load failed|ChunkLoad/i.test(String(this.state.failed?.message || this.state.failed));
+    return (
+      <div className="screen" role="alert">
+        <div className="slab stack" style={{ gap: 10 }}>
+          <b>{loading ? "יש גרסה חדשה של האפליקציה, או שהחיבור נקטע" : "משהו השתבש במסך הזה"}</b>
+          <p className="muted" style={{ margin: 0 }}>{loading ? "המסך לא נטען. רעננו כדי לטעון את הגרסה העדכנית — שום דבר לא אבד." : "רעננו את האפליקציה ונסו שוב. אם זה חוזר, ספרו למנהל."}</p>
+          <button className="btn primary" onClick={() => window.location.reload()}>רענון</button>
+        </div>
+      </div>
+    );
+  }
+}
+
 function Shell() {
   const { session, data, loading, isStaff, online } = useApp();
   const [tab, setTabState] = useState(() => {
@@ -121,10 +144,12 @@ function Shell() {
           {current === "live" && <LiveScreen />}
           {current === "stats" && <StatsScreen />}
           {(current === "admin" || current === "platform") && (
-            <Suspense fallback={<div className="screen" aria-busy="true"><p className="muted center" role="status">טוען…</p></div>}>
-              {current === "admin" && isStaff && <AdminScreen />}
-              {current === "platform" && <PlatformScreen />}
-            </Suspense>
+            <ScreenBoundary>
+              <Suspense fallback={<div className="screen" aria-busy="true"><p className="muted center" role="status">טוען…</p></div>}>
+                {current === "admin" && isStaff && <AdminScreen />}
+                {current === "platform" && <PlatformScreen />}
+              </Suspense>
+            </ScreenBoundary>
           )}
         </motion.main>
       </AnimatePresence>

@@ -288,7 +288,7 @@ async function resolveNotificationAudience(orgId, audienceType, params = {}) {
       `SELECT p.id, p.full_name, p.avatar_url
        FROM registrations r
        JOIN players p ON p.id = r.player_id
-       WHERE r.match_id = $1 AND r.org_id = $2 AND r.status IN ('attending', 'payment_pending', 'standby')
+       WHERE r.match_id = $1 AND r.org_id = $2 AND r.status IN ('attending', 'payment_pending', 'standby') AND p.status = 'active'
        ORDER BY p.full_name`,
       [params.matchId, orgId]
     );
@@ -304,7 +304,7 @@ async function resolveNotificationAudience(orgId, audienceType, params = {}) {
       `SELECT p.id, p.full_name, p.avatar_url
        FROM registrations r JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
        WHERE r.match_id = $1 AND r.org_id = $2 AND r.status = 'payment_pending' AND NOT r.payment_confirmed
-         AND NOT p.is_monthly_member AND m.status NOT IN ('finished', 'stats_published')
+         AND NOT p.is_monthly_member AND m.status NOT IN ('finished', 'stats_published') AND p.status = 'active'
        ORDER BY p.full_name`,
       [matchId, orgId]
     );
@@ -1462,6 +1462,12 @@ async function processSubscriptionDeadlines() {
           );
           const sub = claimed[0];
           if (!sub) return null;
+          // Lock the members first (by id), so a payment being approved at
+          // this moment commits before we look at who paid — otherwise a
+          // player who just paid could be lapsed. NO KEY UPDATE: it waits for
+          // the approval's row lock but not for foreign-key checks (e.g. the
+          // activity log naming an admin), which would deadlock.
+          await client.query("SELECT id FROM players WHERE org_id = $1 AND is_monthly_member ORDER BY id FOR NO KEY UPDATE", [sub.org_id]);
           const { rows: lapsed } = await client.query(
             `SELECT p.id, p.full_name, p.role FROM players p
              WHERE p.org_id = $1 AND p.is_monthly_member
@@ -1489,12 +1495,17 @@ async function processSubscriptionDeadlines() {
         });
         if (result) {
           pushRecorded(result.pushes);
-          if (result.changed) await rebalanceOpenRounds(result.orgId);
+          if (result.changed) {
+            await reconcileSubscriptionCoverage(result.orgId);
+            await rebalanceOpenRounds(result.orgId);
+          }
         }
       } catch (error) {
         console.error("subscription deadline failed", row.id, error);
       }
     }
+    // Recovery: a coverage change interrupted by a crash or restart is completed here.
+    await reconcileSubscriptionCoverage().catch((error) => console.error("subscription coverage reconcile failed", error));
   } finally {
     subscriptionDeadlinesRunning = false;
   }
@@ -1595,6 +1606,27 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
       }
     }
     await setMonthlyMembership(client, orgId, [signup.player_id], membership);
+    if (paid) {
+      // Paid for a round AND now for the subscription that covers it: one
+      // review item per round for the admin — never an automatic refund or
+      // credit (decision of 2026-12-08). Unique per round and player.
+      const { rows: both } = await client.query(
+        `SELECT r.id, r.match_id, r.paid_with_credit, m.title, m.match_date, m.one_time_price, p.full_name
+         FROM registrations r JOIN matches m ON m.id = r.match_id JOIN players p ON p.id = r.player_id
+         WHERE r.player_id = $1 AND r.org_id = $2 AND r.payment_confirmed AND (r.paid_cash OR r.paid_with_credit)
+           AND r.status IN ('attending', 'payment_pending', 'standby') AND m.status = ANY($3::match_status[])`,
+        [signup.player_id, orgId, OPEN_ROUND_STATUSES]
+      );
+      for (const r of both) {
+        await client.query(
+          `INSERT INTO financial_items (org_id, player_id, player_name, kind, amount, match_id, match_title, match_date, details)
+           VALUES ($1, $2, $3, 'double_payment', $4, $5, $6, $7, $8)
+           ON CONFLICT (org_id, kind, match_id, player_id) DO NOTHING`,
+          [orgId, signup.player_id, r.full_name, r.paid_with_credit ? 0 : Number(r.one_time_price || 0), r.match_id, r.title, r.match_date,
+            JSON.stringify({ registrationId: r.id, subscriptionId: subId, paidWith: r.paid_with_credit ? "credit" : "cash" })]
+        );
+      }
+    }
     await client.query(
       `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
        VALUES ($1, $2, $3, 'subscription_signup', $4, $5)`,
@@ -1604,7 +1636,10 @@ app.patch("/api/admin/subscriptions/:subId/signups/:signupId", asyncRoute(async 
     return { status: 200, changed: true };
   });
   if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code, nextUrl: outcome.nextUrl });
-  if (outcome.changed) await rebalanceOpenRounds(orgId);
+  if (outcome.changed) {
+    await reconcileSubscriptionCoverage(orgId);
+    await rebalanceOpenRounds(orgId);
+  }
   res.json(await subscriptionWithSignups(subId, orgId));
 }));
 
@@ -2480,7 +2515,10 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
         JSON.stringify(leaving ? { name: before[0].full_name, to: status, open: footprint.open } : { name: before[0].full_name, from: before[0].status })]
     );
   }
-  if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) await rebalanceOpenRounds(orgId);
+  if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) {
+    await reconcileSubscriptionCoverage(orgId);
+    await rebalanceOpenRounds(orgId);
+  }
   res.json(rows[0]);
 }));
 
@@ -3018,6 +3056,10 @@ app.post("/api/admin/matches/:matchId/reconfirm/release", asyncRoute(async (req,
 // already full, or the player is no longer waiting / already on a team.
 // The player gets the seat by the usual payment rule (ready → attending,
 // otherwise payment_pending) and an inbox notice naming their team.
+// Archived or blocked players keep what they already hold but never get a new
+// seat or team place (decision of 2026-12-08) — the same answer on every path.
+const NOT_ACTIVE_ERROR = "השחקן לא פעיל במועדון (בארכיון או חסום) — אי אפשר לשבץ אותו";
+
 app.post("/api/admin/teams/:teamId/fill", asyncRoute(async (req, res) => {
   const { teamId } = req.params;
   const { registrationId } = req.body;
@@ -3035,12 +3077,13 @@ app.post("/api/admin/teams/:teamId/fill", asyncRoute(async (req, res) => {
     const { rows: countRows } = await client.query("SELECT COUNT(*)::int AS n FROM team_players WHERE team_id = $1", [teamId]);
     if (countRows[0].n >= Number(match.players_per_team)) return { status: 409, error: "הקבוצה כבר מלאה — המסך התעדכן", code: "team_full" };
     const { rows: regRows } = await client.query(
-      `SELECT r.*, p.full_name, p.is_monthly_member FROM registrations r JOIN players p ON p.id = r.player_id
+      `SELECT r.*, p.full_name, p.is_monthly_member, p.status AS player_status FROM registrations r JOIN players p ON p.id = r.player_id
        WHERE r.id = $1 AND r.match_id = $2`,
       [registrationId, match.id]
     );
     const registration = regRows[0];
     if (!registration || registration.status !== "standby") return { status: 409, error: "השחקן כבר לא ברשימת ההמתנה — המסך התעדכן", code: "not_standby" };
+    if (registration.player_status !== "active") return { status: 409, error: NOT_ACTIVE_ERROR, code: "player_not_active" };
     const { rows: onTeam } = await client.query(
       `SELECT 1 FROM team_players tp JOIN teams t ON t.id = tp.team_id JOIN pitches pi ON pi.id = t.pitch_id
        WHERE pi.match_id = $1 AND tp.player_id = $2`,
@@ -3174,16 +3217,23 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
   if ((payment_confirmed !== undefined || cancellation_review !== undefined || credited !== undefined) && !requireFinancialAdmin(req, res)) return;
   // One transaction under the round lock: no rebalance or other seat
   // decision on this round can interleave with this change.
-  const done = await withClient(async (client) => {
+  let done;
+  try {
+  done = await withClient(async (client) => {
     { const { rows: lockRows } = await client.query("SELECT match_id FROM registrations WHERE id = $1 AND org_id = $2", [registrationId, orgId]); if (lockRows[0]) await lockMatch(client, lockRows[0].match_id); }
     const pushes = [];
     const { rows: before } = await client.query(
-      `SELECT r.*, p.is_monthly_member, m.one_time_price FROM registrations r
+      `SELECT r.*, p.is_monthly_member, p.status AS player_status, m.one_time_price FROM registrations r
        JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
        WHERE r.id = $1 AND r.org_id = $2`,
       [registrationId, orgId]
     );
     if (!before[0]) { res.status(404).json({ error: "הרשמה לא נמצאה" }); return null; }
+    // An archived/blocked player keeps their place but isn't put back into the
+    // round (seat or waiting list) by a status change.
+    if (["attending", "payment_pending", "standby"].includes(status) && !["attending", "payment_pending", "standby"].includes(before[0].status) && before[0].player_status !== "active") {
+      res.status(409).json({ error: NOT_ACTIVE_ERROR, code: "player_not_active" }); return null;
+    }
     if (reconfirm_state !== undefined && !["confirmed", null].includes(reconfirm_state)) {
       { res.status(400).json({ error: "מצב אישור לא תקין" }); return null; }
     }
@@ -3214,6 +3264,8 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
        reconfirm_state !== undefined, reconfirm_state ?? null]
     );
     if (paymentChange === true) {
+      // An actual payment for this round (025): never confused with the subscription.
+      await client.query("UPDATE registrations SET paid_cash = true WHERE id = $1", [registrationId]);
       await client.query(
         `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
          VALUES ($1, $2, 'payment_confirmed', 'registration', $3, $4)`,
@@ -3224,6 +3276,7 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
       // Reversing a seat that was paid with a credit gives the credit back —
       // the payment it stood for no longer exists. Cash is never refunded here.
       const creditBack = Boolean(before[0].paid_with_credit);
+      await client.query("UPDATE registrations SET paid_cash = false WHERE id = $1", [registrationId]);
       if (creditBack) {
         await client.query("UPDATE players SET credits = credits + 1 WHERE id = $1", [rows[0].player_id]);
         await client.query("UPDATE registrations SET paid_with_credit = false WHERE id = $1", [registrationId]);
@@ -3268,6 +3321,14 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
       }
     }
     pushes.push(...await rebalanceRegistrationQueue(rows[0].match_id, { db: client }));
+    // An admin asking to seat a waiting player when every seat is taken: the
+    // queue (capacity rule unchanged) keeps them waiting — say so instead of
+    // answering "done" while nothing changed. Nothing is saved.
+    const SEATS = ["attending", "payment_pending"];
+    if (SEATS.includes(status) && !SEATS.includes(before[0].status)) {
+      const { rows: after } = await client.query("SELECT status FROM registrations WHERE id = $1", [registrationId]);
+      if (!SEATS.includes(after[0].status)) throw Object.assign(new Error("no free seat"), { noFreeSeat: true });
+    }
     await client.query(
       `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, before_value, after_value)
        VALUES ($1, $5, 'admin_update_registration', 'registration', $2, $3, $4)`,
@@ -3275,6 +3336,10 @@ app.patch("/api/admin/registrations/:registrationId", asyncRoute(async (req, res
     );
     return { matchId: rows[0].match_id, pushes };
   });
+  } catch (error) {
+    if (!error.noFreeSeat) throw error;
+    return res.status(409).json({ error: "אין מקום פנוי — כל המקומות במגרשים תפוסים, אז השחקן נשאר בהמתנה. כדי להכניס אותו: ״מחליף מישהו״, השלמה לקבוצה חסרה, או מגרש נוסף.", code: "no_free_seat" });
+  }
   if (!done) return;
   pushRecorded(done.pushes);
   res.json(await getMatchBundle(done.matchId, true, orgId));
@@ -3366,7 +3431,7 @@ app.post("/api/admin/matches/:matchId/registrations/replace-with-standby", async
       { res.status(400).json({ error: "יש לבחור מה קורה עם השחקן שיוצא" }); return null; }
     }
     const { rows } = await client.query(
-      `SELECT r.id, r.status, r.requested_at, r.player_id, r.payment_confirmed, p.is_monthly_member
+      `SELECT r.id, r.status, r.requested_at, r.player_id, r.payment_confirmed, p.is_monthly_member, p.status AS player_status
        FROM registrations r JOIN players p ON p.id = r.player_id
        WHERE r.id = ANY($1::uuid[]) AND r.match_id = $2 AND r.org_id = $3`,
       [[approvedRegistrationId, standbyRegistrationId], matchId, orgId]
@@ -3380,6 +3445,7 @@ app.post("/api/admin/matches/:matchId/registrations/replace-with-standby", async
     if (standby.status !== "standby") {
       { res.status(400).json({ error: "השחקן השני אינו ברשימת ההמתנה" }); return null; }
     }
+    if (standby.player_status !== "active") { res.status(409).json({ error: NOT_ACTIVE_ERROR, code: "player_not_active" }); return null; }
 
     // The incoming player takes the exact spot (approved's requested_at), but
     // whether it's actually PAID FOR is recomputed for them — same rule the
@@ -3495,7 +3561,7 @@ app.patch("/api/admin/matches/:matchId/registrations/reorder", asyncRoute(async 
 // A round with recorded results can't be deleted this way.
 async function deletionSummary(db, match) {
   const { rows: regs } = await db.query(
-    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.paid_with_credit, r.cancellation_review,
+    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.paid_with_credit, r.paid_cash, r.cancellation_review,
             p.full_name, p.is_monthly_member,
             EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'credit_granted' AND a.after_value->>'registrationId' = r.id::text) AS credited_back
      FROM registrations r JOIN players p ON p.id = r.player_id
@@ -3512,7 +3578,9 @@ async function deletionSummary(db, match) {
   );
   const active = regs.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status));
   const paidByCredit = regs.filter((r) => r.payment_confirmed && r.paid_with_credit && !r.is_monthly_member && !r.credited_back);
-  const paidCash = regs.filter((r) => r.payment_confirmed && !r.paid_with_credit && !r.is_monthly_member && !r.credited_back);
+  // Only money an admin actually confirmed (025) — subscription coverage is
+  // never a payment, so it never becomes a refund to resolve.
+  const paidCash = regs.filter((r) => r.payment_confirmed && r.paid_cash && !r.paid_with_credit && !r.credited_back);
   const pick = (r) => ({ registrationId: r.id, playerId: r.player_id, name: r.full_name, status: r.status });
   return {
     match: { id: match.id, title: match.title, match_date: match.match_date, status: match.status, one_time_price: match.one_time_price },
@@ -3558,7 +3626,9 @@ app.delete("/api/admin/matches/:matchId", asyncRoute(async (req, res) => {
     for (const r of summary.cash_payments) {
       await client.query(
         `INSERT INTO financial_items (org_id, player_id, player_name, kind, amount, match_id, match_title, match_date, details)
-         VALUES ($1, $2, $3, 'deleted_round_payment', $4, $5, $6, $7, $8)
+         SELECT $1, $2, $3, 'deleted_round_payment', $4, $5, $6, $7, $8
+         -- the same money already waits for the admin as "paid twice": one item, not two
+         WHERE NOT EXISTS (SELECT 1 FROM financial_items f WHERE f.org_id = $1 AND f.match_id = $5 AND f.player_id = $2 AND f.kind = 'double_payment' AND f.resolved_at IS NULL)
          ON CONFLICT (org_id, kind, match_id, player_id) DO NOTHING`,
         [orgId, r.playerId, r.name, r.amount, matchId, match.title, match.match_date, JSON.stringify({ registrationId: r.registrationId, status: r.status })]
       );
@@ -3725,7 +3795,7 @@ app.post("/api/admin/teams/:teamId/players", asyncRoute(async (req, res) => {
   if (action !== "remove") {
     const { rows: who } = await query("SELECT status FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
     if (!who[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
-    if (who[0].status !== "active") return res.status(409).json({ error: "השחקן לא פעיל במועדון (בארכיון או חסום) — אי אפשר לשבץ אותו", code: "player_not_active" });
+    if (who[0].status !== "active") return res.status(409).json({ error: NOT_ACTIVE_ERROR, code: "player_not_active" });
   }
   await withClient(async (client) => {
     await lockMatch(client, matchId); // seat/team decisions run one at a time per round
@@ -3804,6 +3874,12 @@ app.post("/api/admin/matches/:matchId/swap-players", asyncRoute(async (req, res)
      WHERE r.match_id = $1 AND r.player_id = ANY($2::uuid[])`,
     [matchId, [playerAId, playerBId]]
   );
+  // Whoever ends up on a team they weren't on must be an active player.
+  const { rows: statusRows } = await query("SELECT id, status FROM players WHERE id = ANY($1::uuid[]) AND org_id = $2", [[playerAId, playerBId], orgId]);
+  const inactive = (id) => statusRows.find((row) => row.id === id)?.status !== "active";
+  if ((bTeam && aTeam !== bTeam && inactive(playerAId)) || (aTeam && aTeam !== bTeam && inactive(playerBId))) {
+    return res.status(409).json({ error: NOT_ACTIVE_ERROR, code: "player_not_active" });
+  }
   const regOf = Object.fromEntries(regRows.map((row) => [row.player_id, row]));
   const holdsSeat = (playerId) => ["attending", "payment_pending"].includes(regOf[playerId]?.status);
   // A seat-less player (standby, out, or never registered) traded for someone
@@ -3954,7 +4030,7 @@ app.post("/api/admin/matches/:matchId/place-bench", asyncRoute(async (req, res) 
     const { rows: bench } = await client.query(
       `SELECT p.*, ROUND((p.attack * 0.5 + p.defense * 0.4 + p.fitness * 0.1)::numeric, 1) AS overall
        FROM registrations r JOIN players p ON p.id = r.player_id
-       WHERE r.match_id = $1 AND r.status IN ('attending', 'payment_pending')
+       WHERE r.match_id = $1 AND r.status IN ('attending', 'payment_pending') AND p.status = 'active'
          AND NOT EXISTS (SELECT 1 FROM team_players tp JOIN teams t ON t.id = tp.team_id JOIN pitches pi ON pi.id = t.pitch_id
                          WHERE pi.match_id = $1 AND tp.player_id = r.player_id)
        ORDER BY overall DESC, p.full_name`,
@@ -4338,7 +4414,9 @@ async function autoBalance(matchId, orgId = null, client) {
      FROM registrations r JOIN players p ON p.id = r.player_id
      -- Everyone holding a seat, paid or not: an unpaid one-timer still plays,
      -- they just owe the money (the payments list chases that separately).
-     WHERE r.match_id = $1 AND r.status IN ('attending', 'payment_pending')
+     -- Archived/blocked players keep their seat but are never placed on a
+     -- team (they stay on the bench for the admin to decide).
+     WHERE r.match_id = $1 AND r.status IN ('attending', 'payment_pending') AND p.status = 'active'
      ORDER BY r.requested_at, r.id`,
     [matchId]
   );
@@ -4412,6 +4490,65 @@ async function rebalanceOpenRounds(orgId) {
   for (const row of rows) await rebalanceRegistrationQueue(row.id);
 }
 
+// Subscription lapse (decision of 2026-12-08). A seat that was covered only
+// by the monthly subscription is not a payment: when the player is no longer
+// a member (the payment deadline passed, a payment was un-marked, or an admin
+// changed it) their seat and team in every open round are kept, but the
+// coverage goes — the round now needs the one-time payment, and they're told
+// once with the payment request. Actual payments (paid_cash) and credits are
+// never touched; finished/published rounds are never touched. Runs under the
+// round lock, only on rows still in that state (idempotent), and on every
+// deadline tick too, so a crash between steps is repaired by the next tick.
+// Paying the subscription later restores the coverage through the normal
+// queue (members are covered), which also removes the open payment request.
+const OPEN_ROUND_STATUSES = ["draft", "teams_draft", "teams_published"];
+async function reconcileSubscriptionCoverage(orgId = null) {
+  const { rows } = await query(
+    `SELECT DISTINCT r.match_id FROM registrations r
+     JOIN players p ON p.id = r.player_id JOIN matches m ON m.id = r.match_id
+     WHERE ($1::uuid IS NULL OR r.org_id = $1) AND r.payment_confirmed AND NOT r.paid_cash AND NOT r.paid_with_credit
+       AND NOT p.is_monthly_member AND r.status IN ('attending', 'payment_pending', 'standby')
+       AND m.status = ANY($2::match_status[])`,
+    [orgId, OPEN_ROUND_STATUSES]
+  );
+  for (const { match_id: matchId } of rows) {
+    try {
+      const pushes = await withClient(async (client) => {
+        const match = await lockMatch(client, matchId);
+        if (!match || !OPEN_ROUND_STATUSES.includes(match.status)) return [];
+        const { rows: lost } = await client.query(
+          `UPDATE registrations r SET payment_confirmed = false
+           FROM players p
+           WHERE p.id = r.player_id AND r.match_id = $1 AND r.payment_confirmed AND NOT r.paid_cash AND NOT r.paid_with_credit
+             AND NOT p.is_monthly_member AND r.status IN ('attending', 'payment_pending', 'standby')
+           RETURNING r.id, r.player_id, r.status`,
+          [matchId]
+        );
+        const out = [];
+        const when = `${match.title} · ${heDate(match.match_date)} ${heTime(match.starts_at)}`;
+        for (const r of lost) {
+          await client.query(
+            `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+             VALUES ($1, NULL, 'subscription_coverage_removed', 'registration', $2, $3)`,
+            [match.org_id, r.id, JSON.stringify({ matchId, playerId: r.player_id, status: r.status, amount: match.one_time_price })]
+          );
+          if (r.status === "standby") continue; // nothing to pay unless they get a seat
+          out.push(await recordNotification(client, {
+            orgId: match.org_id, playerIds: [r.player_id], kind: "payment_request", matchId,
+            title: "המנוי לא שולם — יש לשלם על המחזור",
+            body: `${when}: המקום שלך נשמר. המנוי לחודש לא שולם, אז על המחזור הזה צריך לשלם ${match.one_time_price} ₪ — הקישור לתשלום באפליקציה. אם תשלמו את המנוי, המחזור יכוסה בו.`
+          }));
+        }
+        out.push(...await rebalanceInTransaction(client, matchId, null));
+        return out;
+      });
+      pushRecorded(pushes);
+    } catch (error) {
+      console.error("subscription coverage reconcile failed", matchId, error);
+    }
+  }
+}
+
 async function rebalanceRegistrationQueue(matchId, { quiet = null, db = null } = {}) {
   const run = async (client) => rebalanceInTransaction(client, matchId, quiet);
   const pushes = db ? await run(db) : await withClient(run);
@@ -4427,7 +4564,7 @@ async function rebalanceInTransaction(client, matchId, quiet) {
   if (!capacity) return [];
 
   const { rows: registrations } = await client.query(
-    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.paid_with_credit, r.requested_at, r.held_on_standby, p.is_monthly_member
+    `SELECT r.id, r.player_id, r.status, r.payment_confirmed, r.paid_with_credit, r.requested_at, r.held_on_standby, p.is_monthly_member, p.status AS player_status
      FROM registrations r
      JOIN players p ON p.id = r.player_id
      WHERE r.match_id = $1
@@ -4435,13 +4572,18 @@ async function rebalanceInTransaction(client, matchId, quiet) {
      ORDER BY r.requested_at ASC, r.id ASC`,
     [matchId]
   );
+  // An archived (or blocked) player keeps a seat they already hold — archiving
+  // cancels nothing (decision of 2026-12-08) — but is never handed a new one,
+  // and a waiting archived player doesn't count towards opening a pitch.
+  const canWait = (registration) => registration.player_status === "active" || ["attending", "payment_pending"].includes(registration.status);
+  const countable = registrations.filter(canWait).length;
 
   // Pitches open automatically as complete groups accumulate — one full
   // pitch's worth of interest justifies a physical pitch on its own, without
   // waiting for an admin to notice and bump the count. They never CLOSE
   // automatically: shrinking cascades away teams/results, which must stay a
   // deliberate admin action.
-  const neededPitches = Math.floor(registrations.length / capacity);
+  const neededPitches = Math.floor(countable / capacity);
   if (neededPitches > Number(match.approved_pitch_count || 0)) {
     await client.query("UPDATE matches SET approved_pitch_count = $2 WHERE id = $1", [matchId, neededPitches]);
     await setupPitches(matchId, neededPitches, match.teams_per_pitch, match.org_id, client);
@@ -4466,7 +4608,7 @@ async function rebalanceInTransaction(client, matchId, quiet) {
     .filter((registration) => ["attending", "payment_pending"].includes(registration.status)).length;
   const completeGroupSlots = teamsBuilt
     ? Math.min(totalCapacity, previouslyConfirmedCount)
-    : Math.floor(registrations.length / capacity) * capacity;
+    : Math.floor(countable / capacity) * capacity;
   // Seats already held (attending or payment_pending) are kept: someone who
   // was told "you're in" — maybe already sent a payment link — is never
   // bumped because a later registrant happens to be paid up. Only seats that
@@ -4484,7 +4626,7 @@ async function rebalanceInTransaction(client, matchId, quiet) {
     .slice(0, completeGroupSlots);
   // Players an admin explicitly parked on standby are never seated
   // automatically — only another admin action moves them.
-  const waiting = registrations.filter((registration) => !holders.includes(registration) && !registration.held_on_standby);
+  const waiting = registrations.filter((registration) => !holders.includes(registration) && !registration.held_on_standby && registration.player_status === "active");
   const freeSlots = Math.max(0, completeGroupSlots - holders.length);
   const newcomers = [
     ...waiting.filter(isReady).sort(byRequested),

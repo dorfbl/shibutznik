@@ -1,0 +1,86 @@
+[
+  {
+    "theme": "night",
+    "size": "320×568",
+    "dockTop": 482,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 407,
+    "playerPaymentY": 98
+  },
+  {
+    "theme": "night",
+    "size": "360×780",
+    "dockTop": 694,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 408,
+    "playerPaymentY": 98
+  },
+  {
+    "theme": "night",
+    "size": "375×667",
+    "dockTop": 581,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 451,
+    "playerPaymentY": 101
+  },
+  {
+    "theme": "night",
+    "size": "390×844",
+    "dockTop": 758,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 451,
+    "playerPaymentY": 101
+  },
+  {
+    "theme": "night",
+    "size": "430×932",
+    "dockTop": 846,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 451,
+    "playerPaymentY": 101
+  },
+  {
+    "theme": "day",
+    "size": "320×568",
+    "dockTop": 482,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 407,
+    "playerPaymentY": 98
+  },
+  {
+    "theme": "day",
+    "size": "390×844",
+    "dockTop": 758,
+    "scrollX": 0,
+    "hiddenUnderDock": 0,
+    "zoom": true,
+    "urgentFirstY": 229,
+    "back": "0 sheets · true",
+    "goalBtnBottom": 451,
+    "playerPaymentY": 101
+  }
+]

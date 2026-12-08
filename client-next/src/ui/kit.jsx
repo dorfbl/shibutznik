@@ -1,6 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useMotionValue, useTransform, animate, useDragControls } from "motion/react";
+import { AnimatePresence, motion, useMotionValue, useTransform, animate, useDragControls, useIsPresent } from "motion/react";
 import confetti from "canvas-confetti";
 import { Check, ChevronLeft, Goal as GoalIcon, Loader2, X, AlertTriangle } from "lucide-react";
 import { haptic, useApp } from "../lib/store.jsx";
@@ -133,6 +133,31 @@ export function Ball({ size = 30 }) {
 }
 
 /* ─── Bottom sheet ─── */
+// A sheet that is closing stays on screen for its slide-out. During that
+// moment it must not take taps or be read out: its buttons would act on
+// whatever opened next (e.g. the next confirmation). Found in Batch 8 (a01).
+function ClosingGuard({ target }) {
+  const present = useIsPresent();
+  useLayoutEffect(() => {
+    const el = target.current;
+    if (!el) return;
+    const scrim = el.previousElementSibling?.classList.contains("scrim") ? el.previousElementSibling : null;
+    // A closing sheet that is opened again (the next confirmation re-uses it)
+    // must be fully usable again.
+    if (present) {
+      el.removeAttribute("aria-hidden");
+      el.style.pointerEvents = "";
+      if (scrim) scrim.style.pointerEvents = "";
+      return;
+    }
+    el.setAttribute("inert", "");
+    el.setAttribute("aria-hidden", "true");
+    el.style.pointerEvents = "none";
+    if (scrim) scrim.style.pointerEvents = "none";
+  }, [present, target]);
+  return null;
+}
+
 export function Sheet({ open, onClose, title, kicker, children, full = false, actions }) {
   const controls = useDragControls();
   const ref = useRef(null);
@@ -172,6 +197,7 @@ export function Sheet({ open, onClose, title, kicker, children, full = false, ac
             dragElastic={{ top: 0, bottom: 0.6 }}
             onDragEnd={(_, info) => { if (info.offset.y > 120 || info.velocity.y > 600) onClose?.(); }}
           >
+            <ClosingGuard target={ref} />
             <div className="grab" onPointerDown={(e) => controls.start(e)} style={{ touchAction: "none", cursor: "grab" }} />
             <div className="sheet-head" onPointerDown={(e) => { if (!e.target.closest("button")) controls.start(e); }} style={{ touchAction: "none" }}>
               <div className="grow">
@@ -246,11 +272,16 @@ export function Layers() {
   );
 }
 
-function ConfirmSheet({ state, close }) {
+function ConfirmSheet({ state: current, close }) {
   const [text, setText] = useState("");
-  useEffect(() => { setText(""); }, [state]);
+  useEffect(() => { setText(""); }, [current]);
+  // While closing, keep showing the question that was answered (not an empty
+  // default confirmation).
+  const last = useRef(current);
+  if (current) last.current = current;
+  const state = current || last.current;
   return (
-    <Sheet open={Boolean(state)} onClose={() => close(false)} kicker={state?.kicker || "אישור"} title={state?.title}>
+    <Sheet open={Boolean(current)} onClose={() => close(false)} kicker={state?.kicker || "אישור"} title={state?.title}>
       <div className="stack lg">
         {state?.text && <p className="muted" style={{ margin: 0, whiteSpace: "pre-line" }}>{state.text}</p>}
         {state?.input && <Field label={state.input} value={text} onChange={setText} />}

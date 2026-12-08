@@ -464,7 +464,7 @@ function attentionGroups(admin, bundle, money) {
   const cancels = admin.pendingCancellations || [];
   if (cancels.length) out.push({ id: "cancellations", priority: 2, tone: "flare", kind: "cancels", count: cancels.length, title: "ביטולים שמחכים להחלטה", rows: cancels });
   const items = admin.financialItems || [];
-  if (items.length) out.push({ id: "money-items", priority: 2, tone: "gold", kind: "items", count: items.length, title: "תשלומים ממחזור שנמחק", rows: items });
+  if (items.length) out.push({ id: "money-items", priority: 2, tone: "gold", kind: "items", count: items.length, title: items.every((i) => i.kind === "deleted_round_payment") ? "תשלומים ממחזור שנמחק" : "תשלומים לבדיקה", rows: items });
   const pays = admin.pendingPayments || [];
   if (pays.length) out.push({ id: "payments", priority: 3, tone: "gold", kind: "pays", count: pays.length, title: "ממתינים לאישור תשלום", rows: pays });
   if (money) {
@@ -599,8 +599,10 @@ function PayCard({ p }) {
 function ItemCard({ it }) {
   const { run } = useApp();
   return (
-    <AlertCard tone="gold" icon={<Wallet size={18} />} kicker={`מחזור שנמחק · ${shortDate(it.match_date)}`} title={it.player_name}
-      sub={`שילם ${shekel(it.amount)} על ${it.match_title || "מחזור"} — המחזור נמחק. שום דבר לא הוחזר אוטומטית.`}>
+    <AlertCard tone="gold" icon={<Wallet size={18} />} kicker={`${it.kind === "double_payment" ? "שולם פעמיים" : "מחזור שנמחק"} · ${shortDate(it.match_date)}`} title={it.player_name}
+      sub={it.kind === "double_payment"
+        ? `שילם על ${it.match_title || "המחזור"} (${it.details?.paidWith === "credit" ? "בזיכוי" : shekel(it.amount)}) וגם את המנוי שמכסה אותו. שום דבר לא הוחזר אוטומטית — החליטו.`
+        : `שילם ${shekel(it.amount)} על ${it.match_title || "מחזור"} — המחזור נמחק. שום דבר לא הוחזר אוטומטית.`}>
       <Btn className="sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: true }), { ok: `ניתן זיכוי ל${it.player_name}` })}><Gift size={16} /> זיכוי</Btn>
       <Btn className="ghost sm grow" onClick={() => run(() => post(`/api/admin/financial-items/${it.id}/resolve`, { credit: false, note: "טופל מחוץ לאפליקציה" }), { ok: "סומן כמטופל" })}>טופל בחוץ</Btn>
     </AlertCard>

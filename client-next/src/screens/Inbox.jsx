@@ -30,7 +30,7 @@ export function useTodos({ goTab }) {
       if (n(admin.pendingJoinRequests)) list.push({ admin: true, id: `joins:${ids(admin.pendingJoinRequests)}`, icon: UserPlus, text: `${n(admin.pendingJoinRequests)} בקשות הצטרפות`, cta: "לאישור", go: () => goTab("admin") });
       if (n(admin.pendingPayments)) list.push({ admin: true, id: `pays:${ids(admin.pendingPayments)}`, icon: Wallet, text: `${n(admin.pendingPayments)} תשלומים לאישור`, cta: "לטיפול", go: () => goTab("admin") });
       if (n(admin.pendingCancellations)) list.push({ admin: true, id: `cancels:${ids(admin.pendingCancellations)}`, icon: CircleAlert, text: `${n(admin.pendingCancellations)} ביטולים לטיפול`, cta: "לטיפול", go: () => goTab("admin") });
-      if (n(admin.financialItems)) list.push({ admin: true, id: `money:${ids(admin.financialItems)}`, icon: Wallet, text: `${n(admin.financialItems)} תשלומים ממחזור שנמחק לטיפול`, cta: "לטיפול", go: () => goTab("admin") });
+      if (n(admin.financialItems)) list.push({ admin: true, id: `money:${ids(admin.financialItems)}`, icon: Wallet, text: `${n(admin.financialItems)} תשלומים לבדיקה`, cta: "לטיפול", go: () => goTab("admin") });
       if (n(admin.understaffedTeams)) list.push({ admin: true, id: `short:${ids(admin.understaffedTeams, "team_id")}`, icon: Users, text: `${n(admin.understaffedTeams)} קבוצות חסרות שחקנים`, cta: "לקבוצות", go: () => goTab("admin") });
     }
     return list.filter((i) => !dismissed.has(i.id));

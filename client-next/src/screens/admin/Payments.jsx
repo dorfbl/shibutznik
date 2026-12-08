@@ -23,7 +23,8 @@ export function PaymentsSheet({ open, onClose }) {
   const active = regs.filter((r) => ACTIVE.includes(r.status));
   const owes = active.filter((r) => !r.is_monthly_member && !r.payment_confirmed && r.status === "payment_pending");
   const waitingUnpaid = active.filter((r) => !r.is_monthly_member && !r.payment_confirmed && r.status === "standby");
-  const cash = active.filter((r) => !r.is_monthly_member && r.payment_confirmed && !r.paid_with_credit);
+  // Money actually received (025). A seat covered by the subscription is never "paid".
+  const cash = active.filter((r) => r.payment_confirmed && r.paid_cash && !r.paid_with_credit);
   const credit = active.filter((r) => !r.is_monthly_member && r.payment_confirmed && r.paid_with_credit);
   const members = active.filter((r) => r.is_monthly_member);
   const review = regs.filter((r) => r.status === "cancelled" && !r.cancellation_review);

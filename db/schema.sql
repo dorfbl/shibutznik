@@ -146,6 +146,8 @@ CREATE TABLE registrations (
   held_on_standby BOOLEAN NOT NULL DEFAULT false,
   -- Paid with a credit rather than money (see 020).
   paid_with_credit BOOLEAN NOT NULL DEFAULT false,
+  -- An admin confirmed an actual payment for this round (never the subscription, never a credit) — 025.
+  paid_cash BOOLEAN NOT NULL DEFAULT false,
   -- After a postponement with reconfirmation: pending/confirmed/declined (see 020).
   reconfirm_state TEXT CONSTRAINT registrations_reconfirm_state_check CHECK (reconfirm_state IN ('pending', 'confirmed', 'declined')),
   UNIQUE (org_id, match_id, player_id)
@@ -341,7 +343,7 @@ CREATE TABLE financial_items (
   org_id       UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   player_id    UUID REFERENCES players(id) ON DELETE NO ACTION,
   player_name  TEXT NOT NULL,
-  kind         TEXT NOT NULL CHECK (kind IN ('deleted_round_payment')),
+  kind         TEXT NOT NULL CHECK (kind IN ('deleted_round_payment', 'double_payment')),
   amount       INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
   match_id     UUID,
   match_title  TEXT,
