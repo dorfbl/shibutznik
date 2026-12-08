@@ -453,6 +453,51 @@ Team sizes per pitch after "איזון אוטומטי" (pitch 1 is the senior pi
 
 **Recommendation:** sequential + (b). It never creates an unplayable pitch silently and keeps the admin in control. Waiting for your approval before changing `autoBalance`.
 
+## Batch 7 (part 1) — historical data integrity: removing a player (decision of 2026-12-08)
+
+**Problem.** Deleting a player physically deleted the row, and the database cascaded into history: their goals (`goal_events.scorer_id` CASCADE — the stored score stayed, so the game showed "בלי רישום"), team places (appearances, lineups), registrations (attendance, payments), standouts and subscription signups; assists and financial items lost the player (SET NULL).
+
+**Relationships inspected (every FK to `players`):**
+
+| Data | Table · column | Before | After (migration 024 + app) |
+|---|---|---|---|
+| Goals / own goals | goal_events.scorer_id | CASCADE (deleted) | NO ACTION — kept; delete refused |
+| Assists | goal_events.assist_id | SET NULL (name lost) | NO ACTION |
+| Match results | game_results | not linked to players (scores stay) | unchanged |
+| Team assignments, appearances, historical standings | team_players.player_id | CASCADE | NO ACTION |
+| Attendance, payments per round | registrations.player_id | CASCADE | NO ACTION |
+| Standouts | match_standouts.player_id | CASCADE | NO ACTION |
+| Subscription history | subscription_signups.player_id | CASCADE | NO ACTION |
+| Refunds owed | financial_items.player_id | SET NULL | NO ACTION (name is also stored on the row) |
+| Credits | players.credits (+ audit history) | on the player row | kept with the archived row |
+| Activity log | audit_log.actor_id | SET NULL | unchanged (archived players keep their row, so the log stays attributed; a deletion logs the name) |
+| Push devices, inbox, notes, join answers, membership | various | CASCADE | unchanged — personal data with no historical meaning; only deleted for players with no history |
+
+Player statistics (goals, assists, appearances, standings) are all computed from the tables above, so they are unchanged as long as those rows are.
+
+**Smallest safe solution — no new subsystem.** The existing `inactive` status is the archive (now labelled "בארכיון"). It already removed a player from every selection list, refused sign-in, registration (player and admin) and "everyone/members" notifications. Added:
+- `DELETE /api/admin/players/:id` refuses with 409 `has_history` when the player has any history; only a player with no record at all (e.g. a join request added by mistake) is deleted. The database refuses it as well (migration 024).
+- Archiving (active → inactive or blocked) when something is still open returns 428 `confirm_archive` with the list unless `confirmArchive: true`. "Open" = registrations in rounds not yet played, unresolved refunds, subscription months that are open, credits, monthly membership. **Nothing is cancelled or settled automatically**; the registration keeps its seat until an admin cancels it on the round screen.
+- New audits `admin_archive_player` (with what was open) and `admin_restore_player`; shown in the activity log (full admin).
+- Pushes go only to active players (both push paths join `players.status = 'active'`).
+- New team placements refuse non-active players (409 `player_not_active`).
+- Full admin only (archive, restore, delete, and the summary endpoint `GET /api/admin/players/:id/removal`); assistants get 403 and no buttons.
+- UI (player card): "מחיקה לצמיתות" is replaced by "הסרה מהמועדון". It fetches the summary and shows either a permanent-delete confirmation (no history) or "להעביר את X לארכיון?" with what is kept (games, goals, assists, registrations, subscription months), what is still open and stays open, and what changes for the player; swipe to confirm. Choosing "בארכיון"/"חסום" in the status control goes through the same confirmation. Archived players have "החזרה למועדון". The "כולם" filter no longer lists archived/blocked players; they are under "לא פעילים", and a search still finds them.
+
+**Known limits.** An archived player who keeps a registration still holds that seat (an admin decision, shown in the confirmation). Archived players can't sign in (existing behaviour of `inactive`), so they don't see their own history until restored. Round notifications to a specific round's registrants are filtered by the push join above.
+
+**Tests — `e2e/audit2/r07-player-history.spec.js` (3 tests, 20 state checks, all pass):** a player with goals, an assist, a published round, an upcoming registration, 2 credits, an unresolved refund and a subscription month. Assistants are refused (403 ×3). A delete is refused (409) and changes nothing. The summary lists the open items. Archiving without confirmation is refused (428). After archiving, a snapshot of game scores, goal records, standings, player stats, team places, registrations, credits, refunds and subscription signups is byte-identical to before. The upcoming registration isn't cancelled, and the player is still named in the historical round. Sign-in, admin registration and team placement are refused. A direct SQL `DELETE` fails with FK error 23503 and nothing changes. Restore works and is logged; history is still identical. A player with no history is deleted and logged. UI: the confirmation text names the kept history and the open registration, the swipe archives, restore works, and assistants see no buttons.
+
+**Migration 024 (`db/migrations/024_keep_player_history.sql` + `.down.sql`, `db/schema.sql` mirrored).** Seven FKs re-added as `ON DELETE NO ACTION`, `NOT VALID` then `VALIDATE` (no long lock), `lock_timeout 5s`, idempotent. Applied to the test DB only.
+
+**Verified on a temporary copy of production (2026-12-08).** Procedure: read-only `pg_dump -Fc`, restored into a temporary database from `template0`; production is at 018, so 019 → 023 were applied first, then 024.
+- Results: 22 statements, **≈10 ms**. Applied twice: idempotent. Rollback ×2, then re-apply: clean.
+- Data: row counts and a checksum of all goal records are unchanged (195 players, 315 goals, 450 team places, 525 registrations, 4 signups, 60 standouts).
+- Lock test: with `team_players` locked by another session, the migration aborted cleanly after 5s and left nothing changed.
+- After 024 a `DELETE` of a scorer fails with the FK error.
+- On the copy: 88 players have history and 107 have none. The log shows 2 past player deletions, but 0 games have fewer goal records than their score, so no past deletion lost goal records.
+- The copy and the dump were deleted. **Production was not touched.**
+
 ## Maintenance items (production, not part of any batch; nothing changed)
 
 - **M1 · Stale team seat (data).** In production one registration in a closed July 2026 round (status `stats_published`) is `standby` while the player still holds a team place. Probably from before the cancel/standby paths released team seats. Harmless for current rounds; affects only that round's historic lineup display. Fix = a one-row correction after you decide which is right (was the player on the team or not?).

@@ -135,7 +135,7 @@ CREATE TABLE registrations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-  player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  player_id UUID NOT NULL REFERENCES players(id) ON DELETE NO ACTION,
   status registration_status NOT NULL,
   requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   cancellation_reason TEXT,
@@ -175,7 +175,7 @@ CREATE TABLE teams (
 CREATE TABLE team_players (
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   team_id UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  player_id UUID NOT NULL REFERENCES players(id) ON DELETE NO ACTION,
   PRIMARY KEY (team_id, player_id)
 );
 
@@ -203,8 +203,8 @@ CREATE TABLE goal_events (
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   game_id UUID NOT NULL REFERENCES game_results(id) ON DELETE CASCADE,
   -- NULL only for an own goal: those record just the team they count for.
-  scorer_id UUID REFERENCES players(id) ON DELETE CASCADE,
-  assist_id UUID REFERENCES players(id) ON DELETE SET NULL,
+  scorer_id UUID REFERENCES players(id) ON DELETE NO ACTION, -- 024: history is kept (no cascade)
+  assist_id UUID REFERENCES players(id) ON DELETE NO ACTION,
   team_id UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
   -- team_id is who the goal is CREDITED to (for an own goal, the side that
   -- benefits from it).
@@ -221,7 +221,7 @@ CREATE UNIQUE INDEX goal_events_game_client_key ON goal_events (game_id, client_
 CREATE TABLE match_standouts (
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-  player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  player_id UUID NOT NULL REFERENCES players(id) ON DELETE NO ACTION,
   reason TEXT,
   sort_order INTEGER NOT NULL CHECK (sort_order BETWEEN 1 AND 5),
   PRIMARY KEY (match_id, player_id)
@@ -279,7 +279,7 @@ CREATE TABLE subscription_signups (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id          UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   subscription_id UUID NOT NULL REFERENCES monthly_subscriptions(id) ON DELETE CASCADE,
-  player_id       UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  player_id       UUID NOT NULL REFERENCES players(id) ON DELETE NO ACTION,
   paid            BOOLEAN NOT NULL DEFAULT false,
   paid_at         TIMESTAMPTZ,
   requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -339,7 +339,7 @@ CREATE UNIQUE INDEX notification_log_dedupe ON notification_log (org_id, dedupe_
 CREATE TABLE financial_items (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id       UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  player_id    UUID REFERENCES players(id) ON DELETE SET NULL,
+  player_id    UUID REFERENCES players(id) ON DELETE NO ACTION,
   player_name  TEXT NOT NULL,
   kind         TEXT NOT NULL CHECK (kind IN ('deleted_round_payment')),
   amount       INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),

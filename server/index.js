@@ -1833,7 +1833,8 @@ async function pushRecorded(list) {
   if (!PUSH_ENABLED) return;
   for (const item of (list || []).filter(Boolean)) {
     try {
-      const { rows: subs } = await query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE player_id = ANY($1::uuid[])", [item.playerIds]);
+      // Archived and blocked players get no pushes (decision of 2026-12-08).
+      const { rows: subs } = await query("SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN players p ON p.id = s.player_id AND p.status = 'active' WHERE s.player_id = ANY($1::uuid[])", [item.playerIds]);
       const payload = JSON.stringify({ title: item.title, body: item.body });
       const results = await Promise.allSettled(subs.map((sub) => webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
         .catch((error) => {
@@ -1874,7 +1875,7 @@ async function lockMatch(client, matchId) {
 
 async function deliverNotification(orgId, senderId, players, title, body, audienceType, audienceLabel, actionName = "admin_send_notification") {
   const { rows: subs } = await query(
-    "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE player_id = ANY($1::uuid[])",
+    "SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN players p ON p.id = s.player_id AND p.status = 'active' WHERE s.player_id = ANY($1::uuid[])",
     [players.map((p) => p.id)]
   );
 
@@ -2284,6 +2285,60 @@ app.patch("/api/players/me", asyncRoute(async (req, res) => {
   res.json(rows[0]);
 }));
 
+// What a player leaves behind in the club (decision of 2026-12-08): their
+// history (goals, assists, games, registrations, standouts, subscriptions,
+// financial items) and what is still open now (registrations in rounds not
+// yet played, unresolved financial items, subscription months still open,
+// credits, monthly membership). A player with any history is archived, never
+// deleted — removing someone from the club must not change past results or
+// records — and archiving never cancels or settles anything by itself: the
+// open items are shown to the full admin, who decides.
+async function playerFootprint(db, orgId, playerId) {
+  const { rows: [h] } = await db.query(
+    `SELECT
+       (SELECT COUNT(*) FROM goal_events WHERE scorer_id = $1)::int AS goals,
+       (SELECT COUNT(*) FROM goal_events WHERE assist_id = $1)::int AS assists,
+       (SELECT COUNT(*) FROM team_players WHERE player_id = $1)::int AS games,
+       (SELECT COUNT(*) FROM registrations WHERE player_id = $1)::int AS registrations,
+       (SELECT COUNT(*) FROM match_standouts WHERE player_id = $1)::int AS standouts,
+       (SELECT COUNT(*) FROM subscription_signups WHERE player_id = $1)::int AS subscriptions,
+       (SELECT COUNT(*) FROM financial_items WHERE player_id = $1)::int AS financial`,
+    [playerId]
+  );
+  const { rows: regs } = await db.query(
+    `SELECT m.title, m.match_date, r.status, r.payment_confirmed
+     FROM registrations r JOIN matches m ON m.id = r.match_id
+     WHERE r.player_id = $1 AND r.org_id = $2 AND r.status IN ('attending', 'payment_pending', 'standby')
+       AND m.status NOT IN ('finished', 'stats_published')
+     ORDER BY m.match_date`,
+    [playerId, orgId]
+  );
+  const { rows: items } = await db.query(
+    "SELECT match_title, match_date, amount FROM financial_items WHERE player_id = $1 AND org_id = $2 AND resolved_at IS NULL ORDER BY created_at",
+    [playerId, orgId]
+  );
+  const { rows: subs } = await db.query(
+    `SELECT ms.year, ms.month, s.paid FROM subscription_signups s JOIN monthly_subscriptions ms ON ms.id = s.subscription_id
+     WHERE s.player_id = $1 AND s.org_id = $2 AND ms.status = 'open' ORDER BY ms.year, ms.month`,
+    [playerId, orgId]
+  );
+  const { rows: [p] } = await db.query("SELECT credits, is_monthly_member FROM players WHERE id = $1", [playerId]);
+  const open = { registrations: regs, financialItems: items, subscriptions: subs, credits: p?.credits || 0, monthlyMember: Boolean(p?.is_monthly_member) };
+  return {
+    history: h,
+    hasHistory: Object.values(h).some((n) => n > 0),
+    open,
+    hasOpen: regs.length > 0 || items.length > 0 || subs.length > 0 || open.credits > 0 || open.monthlyMember
+  };
+}
+
+app.get("/api/admin/players/:playerId/removal", asyncRoute(async (req, res) => {
+  if (req.user.role !== "admin") return res.status(403).json({ error: "הסרת שחקן מהמועדון שמורה למנהל הראשי", code: "full_admin_only" });
+  const { rows } = await query("SELECT id FROM players WHERE id = $1 AND org_id = $2", [req.params.playerId, req.user.org_id]);
+  if (!rows[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
+  res.json(await playerFootprint({ query }, req.user.org_id, req.params.playerId));
+}));
+
 app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   const { playerId } = req.params;
   const {
@@ -2320,6 +2375,20 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
       is_senior_pitch !== undefined && is_senior_pitch !== null && Boolean(is_senior_pitch) !== Boolean(before[0].is_senior_pitch) && "סיווג שחקן מגרש בכיר"
     ].filter(Boolean);
     if (refused.length) return res.status(403).json({ error: `שינוי ${refused.join(", ")} שמור למנהל הראשי`, code: "full_admin_only" });
+  }
+  // Archiving (inactive) or blocking an active player keeps everything they
+  // have — registrations, payments owed, subscription months, credits — and
+  // never cancels or settles any of it. When something is still open the
+  // full admin must have seen it first (the app shows the list and resends
+  // with confirmArchive).
+  const leaving = status && ["inactive", "blocked"].includes(status) && before[0].status === "active";
+  const returning = status === "active" && ["inactive", "blocked"].includes(before[0].status);
+  let footprint = null;
+  if (leaving) {
+    footprint = await playerFootprint({ query }, orgId, playerId);
+    if (footprint.hasOpen && req.body.confirmArchive !== true) {
+      return res.status(428).json({ error: "לשחקן יש פריטים פתוחים — יש לאשר את ההעברה לארכיון אחרי שבודקים אותם", code: "confirm_archive", ...footprint });
+    }
   }
   // Never leave the club without a full admin (demoting or blocking the last one).
   const losesAdmin = before[0].role === "admin" && ((role && role !== "admin") || (status && status !== "active"));
@@ -2403,6 +2472,14 @@ app.patch("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
      VALUES ($1, $5, 'admin_update_player', 'player', $2, $3, $4)`,
     [orgId, playerId, JSON.stringify(before[0]), JSON.stringify(rows[0]), req.user.id]
   );
+  if (leaving || returning) {
+    await query(
+      `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id, after_value)
+       VALUES ($1, $2, $3, 'player', $4, $5)`,
+      [orgId, req.user.id, leaving ? "admin_archive_player" : "admin_restore_player", playerId,
+        JSON.stringify(leaving ? { name: before[0].full_name, to: status, open: footprint.open } : { name: before[0].full_name, from: before[0].status })]
+    );
+  }
   if (Boolean(before[0].is_monthly_member) !== Boolean(rows[0].is_monthly_member)) await rebalanceOpenRounds(orgId);
   res.json(rows[0]);
 }));
@@ -2422,7 +2499,7 @@ const ACTIVITY_GROUPS = {
     "player_attending", "player_not_attending", "stats_add_game", "player_add_game", "admin_update_game", "admin_add_goal", "admin_remove_goal",
     "admin_delete_match", "queue_status_changed", "set_penalty_winner", "goal_removed", "goal_restored", "goal_updated", "game_ended",
     "game_reopened", "admin_delete_game", "admin_publish_results", "admin_reopen_results"],
-  players: ["player_signup", "admin_update_player", "admin_delete_player", "admin_add_player_note", "player_update_profile"],
+  players: ["player_signup", "admin_update_player", "admin_delete_player", "admin_archive_player", "admin_restore_player", "admin_add_player_note", "player_update_profile"],
   destructive: ["admin_delete_match", "admin_delete_player", "admin_delete_subscription", "admin_delete_subscription_signup",
     "admin_release_unconfirmed", "admin_remove_goal", "payment_reversed", "admin_mark_signup_unpaid", "goal_removed", "admin_delete_game",
     "admin_reopen_results", "credit_correction"]
@@ -2502,10 +2579,9 @@ app.get("/api/admin/players/:playerId/credit-history", asyncRoute(async (req, re
 
 // Append-only log an admin can add to freely — distinct from the single
 // admin_note column above, which doubles as the signup-time referral text.
-// Permanent removal. The database cascades the rest: registrations, team
-// spots, notes, answers, subscription signups, push devices and the goals
-// they scored (stored game scores and standings are unaffected; their assists
-// are kept without a name). Guarded so one club's admin can never remove a
+// Permanent removal, only for a player with no history (see playerFootprint):
+// the database then removes their notes, join answers, push devices and
+// inbox. Guarded so one club's admin can never remove a
 // player another club also has, nor themselves; stats admins can't delete.
 app.delete("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   const { playerId } = req.params;
@@ -2524,6 +2600,14 @@ app.delete("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
   );
   if (otherOrgs.length) {
     return res.status(409).json({ error: "השחקן רשום גם בארגון אחר, ולכן אי אפשר למחוק אותו לצמיתות" });
+  }
+  // History is never deleted with the player (decision of 2026-12-08): someone
+  // who played, registered, paid or subscribed is archived instead. Only a
+  // player with no record at all (e.g. a join request added by mistake) can be
+  // removed for good. The database refuses it too (migration 024).
+  const footprint = await playerFootprint({ query }, orgId, playerId);
+  if (footprint.hasHistory) {
+    return res.status(409).json({ error: "לשחקן יש היסטוריה במועדון, ולכן אפשר רק להעביר אותו לארכיון", code: "has_history", ...footprint });
   }
   // One transaction (withClient): the log entry and the delete land together.
   await withClient(async (client) => {
@@ -3638,6 +3722,11 @@ app.post("/api/admin/teams/:teamId/players", asyncRoute(async (req, res) => {
   );
   if (!rows[0]) return res.status(404).json({ error: "קבוצה לא נמצאה" });
   const matchId = rows[0].match_id;
+  if (action !== "remove") {
+    const { rows: who } = await query("SELECT status FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
+    if (!who[0]) return res.status(404).json({ error: "שחקן לא נמצא" });
+    if (who[0].status !== "active") return res.status(409).json({ error: "השחקן לא פעיל במועדון (בארכיון או חסום) — אי אפשר לשבץ אותו", code: "player_not_active" });
+  }
   await withClient(async (client) => {
     await lockMatch(client, matchId); // seat/team decisions run one at a time per round
     if (action !== "remove") {

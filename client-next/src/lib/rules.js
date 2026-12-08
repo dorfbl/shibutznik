@@ -182,5 +182,5 @@ export function sundaysOf(year, month) {
 }
 
 export const ROLE_LABEL = { admin: "מנהל", stats_admin: "עוזר מנהל", player: "שחקן" };
-export const STATUS_LABEL = { pending: "ממתין לאישור", active: "פעיל", inactive: "לא פעיל", blocked: "חסום" };
+export const STATUS_LABEL = { pending: "ממתין לאישור", active: "פעיל", inactive: "בארכיון", blocked: "חסום" };
 export const REG_LABEL = { attending: "מאושר", payment_pending: "ממתין לתשלום", standby: "המתנה", cancelled: "ביטל", not_attending: "לא מגיע" };

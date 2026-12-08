@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { Copy, Crown, Link2, Search, Share2, Star, Trash2, MessageSquarePlus, Phone, UserPlus } from "lucide-react";
+import { Archive, Copy, Crown, Link2, Search, Share2, Star, MessageSquarePlus, Phone, Undo2, UserPlus } from "lucide-react";
 import { api, del, patch, post } from "../../lib/api.js";
 import { useApp } from "../../lib/store.jsx";
 import { Avatar, Btn, Field, Flip, Reveal, Seg, Sheet, Stepper, Toggle } from "../../ui/kit.jsx";
@@ -25,11 +25,12 @@ export function PlayersPanel() {
       if (filter === "members") return p.status === "active" && p.is_monthly_member;
       if (filter === "one") return p.status === "active" && !p.is_monthly_member;
       if (filter === "off") return ["inactive", "blocked"].includes(p.status);
-      return true;
+      // Archived and blocked players are under "לא פעילים" (a search still finds them).
+      return needle || !["inactive", "blocked"].includes(p.status);
     });
   }, [admin.players, q, filter]);
   const player = (admin.players || []).find((p) => p.id === openId);
-  const count = (id) => (admin.players || []).filter((p) => id === "all" ? true : id === "pending" ? p.status === "pending"
+  const count = (id) => (admin.players || []).filter((p) => id === "all" ? !["inactive", "blocked"].includes(p.status) : id === "pending" ? p.status === "pending"
     : id === "members" ? p.status === "active" && p.is_monthly_member : id === "one" ? p.status === "active" && !p.is_monthly_member
       : ["inactive", "blocked"].includes(p.status)).length;
   return (
@@ -100,7 +101,7 @@ function PendingRow({ p, onOpen }) {
 }
 
 function PlayerSheet({ player, onClose }) {
-  const { admin, data, run, confirm } = useApp();
+  const { admin, data, run, confirm, toast } = useApp();
   const [r, setR] = useState(null);
   const [notes, setNotes] = useState([]);
   const [answers, setAnswers] = useState([]);
@@ -118,6 +119,21 @@ function PlayerSheet({ player, onClose }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player?.id]);
   if (!player || !r) return <Sheet open={false} onClose={onClose} />;
+  // Removing a player from the club (decision of 2026-12-08): someone with any
+  // history is archived — results, statistics, payments and credits stay as
+  // they are — and only a player with no record at all is deleted. Nothing
+  // open is cancelled or settled automatically: the admin sees it first.
+  const leave = async (status) => {
+    let f;
+    try { f = await api(`/api/admin/players/${player.id}/removal`); } catch (e) { toast(e.message || "לא הצלחנו לבדוק את ההיסטוריה של השחקן", "error"); return; }
+    if (!f.hasHistory && status === "inactive") {
+      if (!await confirm({ title: `למחוק את ${player.full_name}?`, text: "אין לו היסטוריה במועדון — לא שיחק, לא נרשם ולא שילם — ולכן הוא יימחק לגמרי. אי אפשר לבטל.", danger: true, confirmLabel: "החליקו למחיקה" })) return;
+      if (await run(() => del(`/api/admin/players/${player.id}`), { reload: false, ok: "השחקן נמחק" })) onClose();
+      return;
+    }
+    if (!await confirm({ title: status === "blocked" ? `לחסום את ${player.full_name}?` : `להעביר את ${player.full_name} לארכיון?`, text: leaveText(f), danger: true, confirmLabel: status === "blocked" ? "החליקו לחסימה" : "החליקו להעברה לארכיון" })) return;
+    await run(() => patch(`/api/admin/players/${player.id}`, { status, confirmArchive: true }), { reload: false, ok: status === "blocked" ? "השחקן נחסם" : "השחקן הועבר לארכיון" });
+  };
   const w = weightsOf(admin.settings);
   const save = (body, ok) => run(() => patch(`/api/admin/players/${player.id}`, body), { reload: false, ok });
   const dirty = r.attack !== player.attack || r.defense !== player.defense || r.fitness !== player.fitness;
@@ -170,7 +186,7 @@ function PlayerSheet({ player, onClose }) {
             <div className="kicker">תפקיד</div>
             <Seg value={player.role} onChange={(v) => save({ role: v }, "התפקיד עודכן")} layoutId="role" options={[["player", "שחקן"], ["stats_admin", "עוזר"], ["admin", "מנהל"]]} />
             <div className="kicker">סטטוס</div>
-            <Seg value={player.status} onChange={(v) => save({ status: v })} layoutId="pstatus" options={[["active", "פעיל"], ["pending", "ממתין"], ["inactive", "לא פעיל"], ["blocked", "חסום"]]} />
+            <Seg value={player.status} onChange={(v) => (player.status === "active" && ["inactive", "blocked"].includes(v) ? leave(v) : save({ status: v }, v === "active" ? "הסטטוס עודכן" : undefined))} layoutId="pstatus" options={[["active", "פעיל"], ["pending", "ממתין"], ["inactive", "בארכיון"], ["blocked", "חסום"]]} />
           </div>
         ) : <div className="muted small">{ROLE_LABEL[player.role]} · {STATUS_LABEL[player.status]} — תפקיד וסטטוס משנה המנהל הראשי</div>}
 
@@ -224,17 +240,36 @@ function PlayerSheet({ player, onClose }) {
           {notes.map((n) => <div key={n.id} className="li" style={{ minHeight: 0 }}><span className="grow"><b style={{ fontWeight: 500 }}>{n.body}</b><small>{n.author_name} · {ago(n.created_at)}</small></span></div>)}
         </div>
 
-        {data.user.role === "admin" && player.id !== data.user.id && (
-          <Btn className="danger block" onClick={async () => {
-            if (await confirm({ title: `למחוק את ${player.full_name} לצמיתות?`, text: "ההרשמות, ההערות והשערים שלו יימחקו. אי אפשר לבטל.", danger: true, confirmLabel: "החליקו למחיקה" })) {
-              const ok = await run(() => del(`/api/admin/players/${player.id}`), { reload: false, ok: "השחקן נמחק" });
-              if (ok) onClose();
-            }
-          }}><Trash2 size={16} /> מחיקה לצמיתות</Btn>
+        {money && player.id !== data.user.id && ["inactive", "blocked"].includes(player.status) && (
+          <Btn className="primary block" id="restore-player" onClick={() => save({ status: "active" }, `${player.full_name} חזר/ה למועדון`)}><Undo2 size={16} /> החזרה למועדון</Btn>
+        )}
+        {money && player.id !== data.user.id && player.status !== "inactive" && (
+          <Btn className="danger block" id="remove-player" onClick={() => leave("inactive")}><Archive size={16} /> הסרה מהמועדון</Btn>
         )}
       </div>
     </Sheet>
   );
+}
+
+// The archive confirmation, in words: what is kept, what is still open and
+// stays open, and what changes for the player.
+export function leaveText(f) {
+  const h = f.history || {};
+  const kept = [h.games && `${h.games} משחקים`, h.goals && `${h.goals} שערים`, h.assists && `${h.assists} בישולים`, h.registrations && `${h.registrations} הרשמות`, h.subscriptions && `${h.subscriptions} חודשי מנוי`].filter(Boolean);
+  const o = f.open || {};
+  const reg = { attending: "מאושר", payment_pending: "ממתין לתשלום", standby: "בהמתנה" };
+  const lines = [
+    ...(o.registrations || []).map((r) => `• רשום ל${r.title} (${displayDate(r.match_date)}) · ${reg[r.status] || r.status}. ההרשמה נשארת — אם הוא לא יגיע, בטלו אותה במסך המחזור.`),
+    ...(o.financialItems || []).map((i) => `• החזר כספי פתוח: ₪${i.amount}${i.match_title ? ` · ${i.match_title}` : ""}. נשאר במרכז הפעולות עד שתטפלו בו.`),
+    ...(o.subscriptions || []).map((x) => `• מנוי ${x.month}/${x.year} · ${x.paid ? "שולם" : "לא שולם"}. נשאר כמו שהוא.`),
+    o.credits > 0 && `• ${o.credits === 1 ? "זיכוי אחד נשמר" : `${o.credits} זיכויים נשמרים`} ביתרה שלו.`,
+    o.monthlyMember && "• מסומן כמנוי חודשי — הסימון נשאר; אפשר להסיר אותו בנפרד."
+  ].filter(Boolean);
+  return [
+    `ההיסטוריה שלו נשמרת${kept.length ? ` (${kept.join(", ")})` : ""}: תוצאות, טבלאות וסטטיסטיקות לא ישתנו.`,
+    lines.length ? `פתוח כרגע — לא מתבטל אוטומטית:\n${lines.join("\n")}` : "אין לו הרשמות, תשלומים או מנויים פתוחים.",
+    "הוא לא יופיע ברשימות הבחירה, לא יוכל להירשם או להתחבר ולא יקבל התראות. אפשר להחזיר אותו בכל עת מ״לא פעילים״."
+  ].join("\n\n");
 }
 
 const CREDIT_REASON = {

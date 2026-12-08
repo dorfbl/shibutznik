@@ -624,7 +624,7 @@ const ACTION = {
   admin_unpublish_subscription: "החזיר/ה מנוי לטיוטה", admin_delete_subscription: "מחק/ה טיוטת מנוי", admin_mark_signup_paid: "סימן/ה מנוי כשולם",
   admin_mark_signup_unpaid: "ביטל/ה תשלום מנוי", admin_delete_subscription_signup: "הסיר/ה הרשמה למנוי", player_subscribe: "נרשם/ה למנוי",
   player_cancel_subscription_signup: "ביטל/ה הרשמה למנוי", subscription_deadline_transition: "המועד לתשלום המנוי עבר — מי שלא שילם עבר לחד־פעמי",
-  admin_update_player: "עדכן/ה שחקן", admin_delete_player: "מחק/ה שחקן", admin_add_player_note: "הוסיף/ה הערה לשחקן",
+  admin_update_player: "עדכן/ה שחקן", admin_delete_player: "מחק/ה שחקן", admin_archive_player: "העביר/ה שחקן לארכיון", admin_restore_player: "החזיר/ה שחקן למועדון", admin_add_player_note: "הוסיף/ה הערה לשחקן",
   admin_send_notification: "שלח/ה התראה", scheduled_send_notification: "התראה מתוזמנת נשלחה", admin_schedule_notification: "תזמן/ה התראה",
   admin_cancel_scheduled_notification: "ביטל/ה התראה מתוזמנת", admin_add_registration_question: "הוסיף/ה שאלת הרשמה",
   admin_update_registration_question: "עדכן/ה שאלת הרשמה", admin_delete_registration_question: "מחק/ה שאלת הרשמה", admin_update_settings: "עדכן/ה הגדרות",
