@@ -621,6 +621,8 @@ The previous full audit run on the same code (except the badge colour and the st
 
 **a01 intermittent failure (investigated, not hidden).** In the last full run the first test of the suite (a01, first-time admin) failed once. Playwright reported "Element is not attached to the DOM" while scrolling to "לא עכשיו" on the push offer after opening registration. It passed in the previous full run, in 3 isolated runs, and in 1 isolated run with Vite's dependency cache cleared (to test a cold dev-server reload caused by the new lazy admin chunk — not reproduced). The trace was overwritten by the reruns. Classified as **intermittent, unresolved**. The assertion was not changed.
 
+**Confirmation run on the committed code (9ac9881): audit 148/152** — only N-K01 ×3 (deferred) and WebKit (blocked by the environment). a01 passed. Business-state checks 679/684, all 5 failures N-K01. So a01 passed in 8 of 9 executions; the single failure stays recorded as intermittent.
+
 
 ## Maintenance items (production, not part of any batch; nothing changed)
 
