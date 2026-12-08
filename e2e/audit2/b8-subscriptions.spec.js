@@ -10,7 +10,18 @@ import { q, one, made, cleanup, round, setPlayer, oneTimers, register, reg, memb
 
 const A = () => adminApi();
 const subs = [];
+const extraRounds = [];
 test.afterAll(async () => {
+  // Rounds the API can't delete (published results) or that are past-dated are removed directly,
+  // so later specs don't see them as "the last published round".
+  for (const id of extraRounds) {
+    await q("DELETE FROM notification_recipients WHERE notification_id IN (SELECT id FROM notification_log WHERE match_id = $1)", [id]);
+    await q("DELETE FROM notification_log WHERE match_id = $1", [id]);
+    await q("DELETE FROM financial_items WHERE match_id = $1", [id]);
+    await q("DELETE FROM registrations WHERE match_id = $1", [id]);
+    await q("DELETE FROM matches WHERE id = $1", [id]);
+    const i = made.indexOf(id); if (i >= 0) made.splice(i, 1);
+  }
   await cleanup();
   for (const id of subs) {
     await q("DELETE FROM notification_recipients WHERE notification_id IN (SELECT id FROM notification_log WHERE subscription_id = $1)", [id]);
@@ -55,12 +66,12 @@ test("B8S two months: pay before, never, late; change-over once; roles untouched
 
   // A round in July where the unpaid members are registered as members today.
   // A finished historical round where `never` played as a member.
-  const past = await round("B8 עבר", "2031-06-29", { teams: 2, size: 2 });
+  const past = await round("B8 עבר", "2031-06-29", { teams: 2, size: 2 }); extraRounds.push(past.id);
   await register(past, never);
   await q("UPDATE matches SET status = 'stats_published' WHERE id = $1", [past.id]);
   const oldRegBefore = JSON.stringify(await reg(past.id, never));
   // A round nobody closed whose date has passed (as found in production: an October round still "teams_draft").
-  const stale = await round("B8 ישן פתוח", "2026-11-01", { teams: 2, size: 2 });
+  const stale = await round("B8 ישן פתוח", "2026-11-01", { teams: 2, size: 2 }); extraRounds.push(stale.id);
   await register(stale, never);
   const staleBefore = JSON.stringify(await reg(stale.id, never));
   // A member whose seat was approved as paid by the old app (logged approval, no cash marker) — e.g. during a rollback.

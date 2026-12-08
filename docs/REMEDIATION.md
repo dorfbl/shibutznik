@@ -624,19 +624,39 @@ The previous full audit run on the same code (except the badge colour and the st
 **Confirmation run on the committed code (9ac9881): audit 148/152** — only N-K01 ×3 (deferred) and WebKit (blocked by the environment). a01 passed. Business-state checks 679/684, all 5 failures N-K01. So a01 passed in 8 of 9 executions; the single failure stays recorded as intermittent.
 
 
+## Batch 8 — independent final acceptance and release readiness (2026-12-08)
+
+Full report: `docs/FINAL_ACCEPTANCE.md`; release plan: `docs/PRODUCTION_RELEASE_PLAN.md`; device checklist: `docs/MANUAL_DEVICE_CHECKLIST.md`. Recommendation: **CONDITIONAL GO**.
+
+**Decision (approved 2026-12-08), D19 · subscription lapse:** a member who lapses at the payment deadline keeps seat and team in current rounds, becomes a one-time player and owes the one-time price for rounds that were covered only by the subscription (told once, with the payment request); completed/historical rounds, actual cash and used credits are never touched; coverage is never a payment and never becomes a refund; paying the subscription later restores coverage and removes the open request; paying both creates one admin review item (no automatic refund or credit). Transactional, idempotent, safe with concurrent approvals. Implemented with migration **025** (`registrations.paid_cash`, `financial_items.kind 'double_payment'`).
+
+**Fixed in Batch 8 (commits `d055af2`, `931709b`):** B8-01 archived players reaching seats/teams through automatic paths; B8-02 payment approved during the deadline change-over overwritten; B8-03 blank app when a lazily loaded screen can't load; B8-04 silent no-op "promote" when full; B8-05 subscription coverage stored as payment (D19); B8-06 lapse handling would have hit a stale October round in production (found in the rehearsal); B8-07 rollback-window payments; B8-08 closing sheets still tappable (a01 mechanism). B8-09 (migrations without lock timeout) is handled in the release procedure. Open and documented: B8-10 (Back occasionally needs a second press), B8-11 (push tap opens the classic app), B8-12 (WebKit swipe after sign-in unconfirmed), B8-13/14 (unauthenticated avatar upload, no login rate limit — pre-existing).
+
+**Correction to Batch 7:** the "no data lost by past player deletions" statement covered goal records only; one deleted player's standby registration (never seated, nothing paid) was removed by the old cascade. No results affected.
+
+**Combined rehearsal 019→025** on a fresh copy of production: 34 ms of SQL, data identical, failure with `lock_timeout` leaves nothing behind and a re-run recovers, repeat run no-op, full rollback = exact 018 schema, new API 11/11 smoke checks, old API reads correctly on the migrated schema, deadline during downtime processed once at start-up. Copy and dump deleted.
+
+**a01 (Batch 7 intermittent):** mechanism found and fixed (B8-08); the original "not attached" error was not reproduced in 48 targeted sequences at CPU ×1/×4/×6; a01 passed in every Batch 8 run.
+
+**WebKit:** blocked on the host (system libraries, no sudo); run in the official Playwright container instead — passes except swipe-to-register straight after sign-in (unconfirmed → real-device check). Test adaptation: `x-browser` waits for the swipe knob to settle and for the closed sheet to be detached (conditions, as in the Batch 5 helpers) — assertions unchanged.
+
 ## Maintenance items (production, not part of any batch; nothing changed)
 
-- **M1 · Stale team seat (data).** In production one registration in a closed July 2026 round (status `stats_published`) is `standby` while the player still holds a team place. Probably from before the cancel/standby paths released team seats. Harmless for current rounds; affects only that round's historic lineup display. Fix = a one-row correction after you decide which is right (was the player on the team or not?).
-- **M2 · Collation version mismatch (infrastructure).** The PostgreSQL server reports databases created with glibc collation 2.41 running on 2.31 (`badat_football`, `postgres`, `template1`). Text indexes may order differently than when built. Recommended by PostgreSQL: `REINDEX DATABASE` + `ALTER DATABASE … REFRESH COLLATION VERSION`, in a maintenance window, after a backup. Also blocks `createdb` from `template1` (copies must use `template0`).
+- **M1 · Stale team seat (data).** In production one registration in a closed July 2026 round (status `stats_published`) is `standby` while the player still holds a team place. Batch 8: registration `fae058d5…`, round 29.7.2026, team לבן (מגרש בכיר), one assist recorded in that round → the player played. Correction prepared and verified on a copy (set to attending, audited, idempotent): `db/corrections/2026-12-m1-standby-on-team.sql`. Not applied.
+- **M2 · Collation version mismatch (infrastructure).** The PostgreSQL server reports databases created with glibc collation 2.41 running on 2.31 (`badat_football`, `postgres`, `template1`). Text indexes may order differently than when built. Recommended by PostgreSQL: `REINDEX DATABASE` + `ALTER DATABASE … REFRESH COLLATION VERSION`, in a maintenance window, after a backup. Also blocks `createdb` from `template1` (copies must use `template0`). Batch 8 read-only check: every key found through its own unique index, no duplicates — no functional impact found, not a release blocker.
 
 ## Outstanding decisions (need your approval)
 
 1. **Credit correction for שי סימקוביץ — pending your explicit decision** (2026-12-08: do not execute now). Script ready and unchanged: `db/corrections/2026-12-credit-machzor3.sql`. Run it only if you confirm that the 4.12 manual change (2 → 1) was not a reconciliation of this credit.
-2. **Applying migrations 019–024 to production** — prepared and verified on copies, not applied (needs your go-ahead and a maintenance window, after a backup).
+2. **Release: migrations 019–025 + application** — rehearsed end to end on a copy of production (Batch 8), not applied. Needs your go-ahead and the maintenance window in `docs/PRODUCTION_RELEASE_PLAN.md`.
+3. **M1 correction** — prepared (`db/corrections/2026-12-m1-standby-on-team.sql`), not applied.
+4. **B8-11 / B8-13 / B8-14** — push tap target, avatar upload authentication, login rate limit: now or after the release.
 
 (Decided 2026-12-08: assistants may reopen/republish results with the existing safeguards; removing a player archives them. Decided 2026-12-07: senior classification full-admin only; assistants' activity log = matchday history; registration controls in the header.)
 
-## Findings by status (52, after Batch 7)
+**Final regression (2026-12-08, clean run on the final code):** baseline **99/99**; audit + remediation + Batch 8 acceptance **160/164** (N-K01 ×3 deferred, WebKit on the host blocked — WebKit in the Playwright container: core journey passes except swipe right after sign-in, unconfirmed); business-state checks **861/866** (all 5 N-K01). Test adaptations in Batch 8 (assertions unchanged): a09's extra taps time-limited (they used to hit the closing sheet), x-browser waits for the knob to settle and the sheet to detach, b8-subscriptions removes its published rounds directly.
+
+## Findings by status (52, after Batch 8 — re-verified in the final run)
 
 | Status | Count | Findings |
 |---|---|---|

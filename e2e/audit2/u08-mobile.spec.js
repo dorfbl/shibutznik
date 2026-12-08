@@ -88,7 +88,7 @@ test("U08 practical mobile pass: admin + player, 5 phones × night/day", async (
         await page.waitForTimeout(600);
         const left = await page.locator("section.sheet").count();
         backOk = `${left} sheets · ${await page.locator("nav.dock").isVisible()}`;
-        if (left) console.log(`${theme} ${w}x${h}: still open after Back → ${(await page.locator("section.sheet").first().innerText()).slice(0, 120).replace(/\n/g, " / ")}`);
+        if (left) console.log(`${theme} ${w}x${h}: still open after Back → ${(await page.locator("section.sheet").first().innerText({ timeout: 2000 }).catch(() => "(closed meanwhile)")).slice(0, 120).replace(/\n/g, " / ")}`);
       }
       // Live: goal buttons reachable above the navigation bar.
       await page.locator("nav.dock button", { hasText: "לייב" }).click();

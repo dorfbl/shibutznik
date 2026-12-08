@@ -44,7 +44,8 @@ test("slow network: double tap on 'פתיחת המחזור' creates one round", 
   await sheet(page).getByLabel("שם המחזור").fill("כפול?");
   await sheet(page).getByLabel("תאריך").fill("2027-01-05");
   const btn = sheet(page).getByRole("button", { name: "פתיחת המחזור" });
-  await btn.click(); await btn.click({ force: true }).catch(() => {}); await btn.click({ force: true }).catch(() => {});
+  // Extra taps are attempts: once the sheet is closing it no longer takes taps (Batch 8), so they may find nothing.
+  await btn.click(); await btn.click({ force: true, timeout: 1500 }).catch(() => {}); await btn.click({ force: true, timeout: 1500 }).catch(() => {});
   await page.waitForTimeout(4500);
   const fx = (await adminState()).fixtures;
   const dup = fx.filter((f) => f.title === "כפול?");
