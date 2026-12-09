@@ -2,7 +2,9 @@
 
 Independent review of Batches 1–7 as a QA engineer, technical reviewer and usability reviewer. Earlier reports were treated as claims; each was re-checked against code, tests and data. Test data is synthetic (test database `squadio_test`); production was only read (`pg_dump`, catalog and read-only `SELECT`s) and copied into throw-away databases that were deleted afterwards. Nothing was pushed, deployed, migrated in production, notified or paid; no credit correction was run.
 
-## Recommendation: **CONDITIONAL GO**
+> **Update — release preparation (2026-12-08, after Batch 8 was approved):** the three pre-release items are done — B8-13 (avatar upload), B8-14 (sign-in rate limiting) and B8-11 (push deep links) are fixed and verified; M1 is approved in principle and prepared as an optional, separately identified release step. See **§14** for the fixes, results, the status of the three conditions and the current recommendation. Sections 1–13 describe the Batch 8 acceptance as it was.
+
+## Recommendation (Batch 8): **CONDITIONAL GO**
 
 The application can run a real club safely once three conditions are met; none needs more development:
 
@@ -64,10 +66,10 @@ Notes from the re-check: the Batch 7 statement "past player deletions lost no da
 | B8-08 | Low–medium | UI | A closing sheet stayed tappable for its slide-out and its buttons acted on the next confirmation (found while investigating the a01 flake). | **Fixed** (closing sheets are inert and keep their content) · b8-a01-flake: tappable while closing 24/24 → 0/24 |
 | B8-09 | Medium | deployment | Migrations 019–023 don't set `lock_timeout`; behind a long transaction they wait indefinitely (verified: 021 waited 11 s, then applied). | **Mitigated** in the release procedure (`PGOPTIONS='-c lock_timeout=5s'`; verified: clean failure after 5 s, full re-run recovers) |
 | B8-10 | Low | UI | Back sometimes leaves a sheet open (430×932, §1.1). | Open, documented |
-| B8-11 | Medium–low | notifications | Tapping a push opens the classic app at `/`, never `/next/` or the related screen (service worker unchanged since before remediation). | Open — pre-existing; one-line change possible after approval |
+| B8-11 | Medium–low | notifications | Tapping a push opens the classic app at `/`, never `/next/` or the related screen (service worker unchanged since before remediation). | **Fixed in release preparation** (§14) |
 | B8-12 | Unknown | WebKit | Automated swipe-to-register right after sign-in fails in WebKit. | Open — real iPhone check is a release condition |
-| B8-13 | Low–medium | security | `POST /api/uploads/avatar` accepts uploads without signing in (images ≤ 5 MB). | Open — pre-existing, outside remediation scope |
-| B8-14 | Low | security | No rate limit on `/api/login`. | Open — pre-existing |
+| B8-13 | Low–medium | security | `POST /api/uploads/avatar` accepts uploads without signing in (images ≤ 5 MB). | **Fixed in release preparation** (§14) |
+| B8-14 | Low | security | No rate limit on `/api/login`. | **Fixed in release preparation** (§14) |
 | B8-15 | Low | rollback | During an application rollback the old app shows a raw English database error when deleting a player with history (the delete is refused, nothing lost). | Accepted |
 
 ## 4. Combined production migration rehearsal (019 → 025)
@@ -148,3 +150,57 @@ N-K01 (tablet/desktop layout); month-grid days 41 px wide at 390 (36 at 320); cl
 2. Applying migrations 019–025 and the release — needs approval.
 3. M1 correction — approve or reject.
 4. B8-11 (push tap target `/next/`) and B8-13/14 (upload auth, login rate limit) — fix now or after release.
+
+## 14. Release preparation (after Batch 8 approval, 2026-12-08)
+
+Scope as instructed: the three pre-release fixes, M1, documents — no new audit, no product changes. Nothing pushed or deployed; production only read (upload folder listing, `SELECT`s, one `pg_dump` into a throw-away copy, deleted).
+
+### Recommendation: **CONDITIONAL GO** (one condition left open: the iPhone check)
+
+### The three original conditions
+
+| # | Condition | Status |
+|---|---|---|
+| 1 | Release exactly per `PRODUCTION_RELEASE_PLAN.md` (backup + restore check, API stopped while migrating, `lock_timeout` on every migration, API before client) | **Ready** — procedure updated for this release; executed only after your approval |
+| 2 | Real iPhone check of swipe-to-register right after sign-in, sheets, LIVE (checklist lines 2, 3, 8 = short check B, D, G) | **Open — the only remaining blocker.** Must be done by you on a phone (`MANUAL_DEVICE_CHECKLIST.md`, top section) |
+| 3 | Admins refresh once after the update; October round "מחזור 2" closed or deleted; admins aware that pushes start | **Open, operational** — at release time (no code) |
+
+### Fixes (commit `91c0fa9`)
+
+| ID | Fix | Verification (`e2e/audit2/b8-release-security.spec.js`, 16 tests) |
+|---|---|---|
+| B8-13 avatar upload | Needs a signed-in active player, or during signup the club's join code (`?code=`); wrong codes limited per address (20 / 15 min); real type from the file bytes (JPEG/PNG/GIF/WebP), ≤ 5 MB, one file, stored as `<uuid>.<type>` (no client name reaches the disk); served only under such names with `nosniff` + `sandbox` CSP; profile and signup may point only at a photo uploaded here or the default avatar; deleting a player keeps a photo another profile uses. Both apps send the session / join code. | no session → 401, forged token → 401, nothing stored; wrong code 403, guessing → 429 with `Retry-After`, others unaffected; signed-in and signup uploads 201, served as `image/jpeg` + `nosniff`; text, SVG, HTML-as-PNG, shell script, empty, 5 MB+, wrong field → refused in Hebrew, nothing stored; `../` names and traversal URLs → generated name / 404; foreign, `javascript:`, `data:` and lookalike photo addresses → 400; another player's row unreachable (404 / 403), unchanged |
+| B8-14 sign-in limits | Failed sign-ins only, temporary 15-minute buckets checked before the password hash: account+address 8, address 40, account from anywhere 30; a success clears account+address; Hebrew 429 "יותר מדי ניסיונות התחברות שגויים. נסו שוב בעוד N דקות." with `Retry-After`. Also: organization lookup / phone check / signup / upload wrong join codes (20 / 15 min), phone checks (60 / 15 min), uploads (30 / hour). Same endpoints for the classic and new apps. Client address: `X-Forwarded-For` trusted only from loopback / Docker bridge (`TRUST_PROXY` default) — verified on this server with a probe container: via the host nginx path (`127.0.0.1:3116`) the API sees `172.17.0.1`, directly it sees the caller's own address. | 15 typos in 3 sessions with successes in between → never blocked; 8 wrong → 429, right password from that address waits, same player from another address and other players from the same address sign in; 40 numbers from one address → 429, other address fine; 30 tries from 5 addresses → that account limited, others fine; direct caller rotating `X-Forwarded-For` still counted by real address; lookup guessing → 429 |
+| B8-11 push deep links | Every push carries `/next/?go=<screen>` by notice kind (home / הרכב / ניהול / inbox for admin messages). Service worker: same-origin `/next/` addresses only (else, and pushes from before this version, `/next/`); reuses an open `/next/` window (navigate + focus) or opens a new one; `skipWaiting` + `clients.claim` (it caches nothing) so an update takes over without closing tabs. App: reads `?go=` once, removes it from the address, unknown / not-permitted screens → home. | every kind mapped; both server payload sites carry `url`; click handling with no window / an open `/next/` window / only the classic app open / navigation refused / legacy, foreign, script and outside-`/next/` addresses; real Chromium: old production worker (`c987f9b`) replaced by the new one in an open tab without waiting, controller taken; DevTools-delivered pushes show Hebrew, RTL, `data.url` = `/next/?go=squad`, and `/next/` for a payload without address; app: `?go=squad` opens הרכב and leaves the address, `?go=admin` for a player → home, nonsense → home, `?go=inbox` opens the inbox, staff `?go=admin` → ניהול |
+
+Note on the Chromium push test: DevTools push injection occasionally loses a push inside the test runner (≈ 4 in 25 runs) but never in 72 deliveries with identical steps outside it, with either the old or the new worker; the test re-injects a lost push at most 3 times and asserts the shown payload. Real delivery depends on the push service and is on the phone checklist (lines H–J).
+
+**Existing production uploads (read-only):** 8 files in the `api_uploads` volume (Aug 28 – Oct 1, 2026), all genuine JPEG/PNG by their bytes, 3 used by player profiles, 5 orphans (abandoned or replaced uploads; two are the same 3 MB photo uploaded twice); no markup, script or executable content (one PNG carries a C2PA content-credentials chunk — benign metadata). Nothing deleted.
+
+### M1
+Approved in principle. The script now also refuses unless a goal or assist is recorded for the player in that round (participation evidence, written into the activity entry). Re-verified on a fresh copy of production migrated 019→025: only that registration's status changed (`standby` → `attending`); every other registration, its payment fields, team places, goals, games, credit balances (sum 3) and financial items identical; +1 activity entry; second run "already applied — nothing changed". Copy deleted. **Not executed in production** — optional step §3a of the release plan.
+
+### Test results (final code)
+
+| Suite | Result |
+|---|---|
+| Original baseline | **99/99** |
+| Full audit + Batches 1–8 + release preparation (180 tests) | **175 passed**, 4 failed = 3 × a11 at 1024/1280/1920 (**N-K01, deferred**) + 1 × WebKit on the host (**blocked by the environment**), 1 skipped = old-UI compatibility (needs the old build) → run separately below |
+| b8-compat (with the `c987f9b` `/next/` build) + b8-release-security | **18/18** |
+| Service-worker test repeated | 25/25 |
+| Business-state checks | **874/879** — all 5 = N-K01 |
+| Production builds (classic + `/next/`) | build cleanly; `/next/` 473.0 KB / 149.3 KB gzip, admin chunk 160.8 KB (unchanged); `sw.js` in the classic build root |
+
+The full suite was run once after the fixes (sign-in is core behaviour); after it only the test file changed (service-worker test made robust as described).
+
+### Release blockers
+1. The iPhone check (condition 2). Nothing else.
+
+### Accepted limitations
+N-K01 tablet/desktop layout (deferred); B8-10 Back occasionally needs a second press; B8-12 WebKit swipe-after-sign-in until the iPhone check; rate-limit counters are per API process and reset on restart (one container by design); orphaned upload files are kept (no automatic clean-up); old open tabs need one refresh; a push sent by the old API (during a rollback) opens `/next/` home; month-grid day cells 41 px; classic app sends the new money flows to `/next/`.
+
+### Release commit
+Code: **`91c0fa9`**. The release commit is the documentation commit directly after it (HEAD of local `main`), whose code is identical to `91c0fa9`. Everything from Batch 8 (`d055af2`, `931709b`, `b9562cb`) and the release preparation is committed locally; working tree clean apart from your untracked files. Not pushed.
+
+### Remaining decisions
+Production release approval (and when to run M1, §3a). Shay's credit: not executed (by instruction). M2: separate maintenance.
