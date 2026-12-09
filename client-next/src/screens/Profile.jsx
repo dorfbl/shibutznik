@@ -76,7 +76,7 @@ export function AvatarPicker({ value, name, onChange, joinCode }) {
     finally { setBusy(false); }
   }
   return (
-    <button type="button" onClick={() => input.current?.click()} style={{ position: "relative" }} aria-label="תמונת פרופיל">
+    <button type="button" onClick={() => input.current?.click()} style={{ position: "relative", flex: "none", lineHeight: 0 }} aria-label="תמונת פרופיל">
       <Avatar src={value} name={name} size="xl" team="var(--volt)" />
       <span className="round-btn" style={{ position: "absolute", bottom: -4, insetInlineEnd: -4, width: 38, height: 38, background: "var(--volt)", color: "var(--volt-ink)", border: 0 }}>
         {busy ? <Loader2 size={18} className="spin" /> : <Camera size={18} />}
