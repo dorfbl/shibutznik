@@ -480,7 +480,7 @@ function Settings() {
   const { admin, data, run, toast } = useApp();
   const s = admin.settings || {};
   const full = data.user.role === "admin";
-  const link = `${location.origin}/next/?code=${admin.organization.join_code}`;
+  const link = `${location.origin}/?code=${admin.organization.join_code}`;
   const save = (key, value, ok) => run(() => patch(`/api/admin/settings/${key}`, { value }), { ok });
   return (
     <div className="screen cols">

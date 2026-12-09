@@ -1880,8 +1880,9 @@ function refuseFieldsForAssistant(req, res, fields, what) {
   return true;
 }
 
-// Where the classic app sends people for flows that only /next/ has.
-const NEXT_APP_URL = "/next/";
+// Where an outdated classic tab sends people for flows only the new app has
+// (the new app is served at / since 2026-12-09; /next/ still serves it too).
+const NEXT_APP_URL = "/";
 function requireFinancialAdmin(req, res) {
   if (req.user.role !== "admin") {
     res.status(403).json({ error: "פעולה כספית שמורה למנהל ראשי", code: "full_admin_only" });

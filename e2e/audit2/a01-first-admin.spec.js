@@ -64,7 +64,7 @@ test("first-time admin: how far is the invite link?", async ({ page }) => {
   await toast(page, "הקישור הועתק");
   const m = f.done();
   const link = await page.evaluate(() => navigator.clipboard.readText());
-  state("A01 invite link points at the new app", "/next/?code=TUE226", link.replace(/^https?:\/\/[^/]+/, ""), /\/next\/\?code=TUE226$/i.test(link));
+  state("A01 invite link points at the new app", "/?code=TUE226", link.replace(/^https?:\/\/[^/]+/, ""), /^https?:\/\/[^/]+\/\?code=TUE226$/i.test(link));
   if (m.taps >= 4) finding({
     id: "N-A02", area: "Admin · onboarding", severity: "low", persona: "first-time admin",
     title: "The invite link is buried in Club → Settings",

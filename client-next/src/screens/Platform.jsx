@@ -22,7 +22,7 @@ export function PlatformScreen() {
         <Reveal key={o.id} i={i} className="slab">
           <div className="row between">
             <div><div className="title sm">{o.name}</div><small className="muted">{o.player_count} שחקנים · נוצר {displayDate(o.created_at)}</small></div>
-            <button className="chip volt" onClick={() => { navigator.clipboard?.writeText(`${location.origin}/next/?code=${o.join_code}`); toast("קישור ההזמנה הועתק"); }}><Copy size={13} /> {o.join_code}</button>
+            <button className="chip volt" onClick={() => { navigator.clipboard?.writeText(`${location.origin}/?code=${o.join_code}`); toast("קישור ההזמנה הועתק"); }}><Copy size={13} /> {o.join_code}</button>
           </div>
           <div className="row wrap" style={{ marginTop: 10 }}>
             {o.admins.map((a) => <span key={a.id} className="chip">{a.full_name}</span>)}

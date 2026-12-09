@@ -8,7 +8,7 @@ COPY package*.json ./
 RUN npm install
 COPY client ./client
 RUN npx vite build client
-# SQUADIO "Matchday" — the new client, served under /next/ beside the classic one.
+# SQUADIO "Matchday" — the app: served at / and /next/ (see docker/nginx.conf).
 COPY client-next ./client-next
 RUN npx vite build --config client-next/vite.config.js
 

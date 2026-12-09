@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, LogOut, Moon, Sun, Bell, Building2, Check, Undo2, Loader2 } from "lucide-react";
+import { Camera, LogOut, Moon, Sun, Bell, Building2, Check, Loader2 } from "lucide-react";
 import { API, api, patch, post } from "../lib/api.js";
 import { useApp } from "../lib/store.jsx";
 import { Avatar, Btn, Field, Flip, Sheet, Toggle } from "../ui/kit.jsx";
@@ -146,7 +146,6 @@ export function ProfileSheet({ open, onClose }) {
           </div>
         )}
         <div className="row">
-          <a className="btn ghost grow" href="/"><Undo2 size={18} /> לגרסה הקלאסית</a>
           <button className="btn danger grow" onClick={() => setSession(null)}><LogOut size={18} /> התנתקות</button>
         </div>
       </div>

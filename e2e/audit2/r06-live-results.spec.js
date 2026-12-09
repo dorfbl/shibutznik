@@ -304,7 +304,7 @@ test("admin corrections: + asks who scored, − removes a chosen goal, old games
   const rm = await a("DELETE", `/api/admin/games/${g.id}/goals/${p1goal.id}`);
   state("R06 '−' removes the chosen goal: 1:2, stats −1, undo offered", "1:2 · p0 +0 · undo", `${(await game(g.id)).team_a_goals}:${(await game(g.id)).team_b_goals} · p0 +${(await goalsOf(p0)).goals - base.p0.goals} · ${rm.undo ? "undo" : "none"}`);
   const patchScore = await a("PATCH", `/api/admin/games/${g.id}`, { teamAGoals: 5, teamBGoals: 2 }, { raw: true });
-  state("R06 typing a new score (classic app) is refused with a link to /next/, nothing changed", "428 · /next/ · 1:2", `${patchScore.status} · ${patchScore.body?.nextUrl} · ${(await game(g.id)).team_a_goals}:${(await game(g.id)).team_b_goals}`);
+  state("R06 typing a new score (classic app) is refused with a link to the new app (/), nothing changed", "428 · / · 1:2", `${patchScore.status} · ${patchScore.body?.nextUrl} · ${(await game(g.id)).team_a_goals}:${(await game(g.id)).team_b_goals}`);
   const teamSwap = await a("PATCH", `/api/admin/games/${g.id}`, { teamAId: B.id, teamBId: A.id }, { raw: true });
   state("R06 changing the teams of a game with goals is refused (goals would point at the wrong team)", 409, teamSwap.status);
   const stale = await a("PATCH", `/api/admin/games/${g.id}`, { endedBy: "two_goals", expect: { endedBy: "something-else" } }, { raw: true });
@@ -375,7 +375,7 @@ test("results: publish once, reopening needs an informed confirmation, nothing i
   state("R06 one publish entry in the log", 1, (await q("SELECT 1 FROM audit_log WHERE action = 'admin_publish_results' AND entity_id = $1", [m.id])).length);
   const pubAt = (await one("SELECT results_published_at FROM matches WHERE id = $1", [m.id])).results_published_at;
   const blind = await a("PATCH", `/api/admin/matches/${m.id}`, { status: "finished", expect: { status: "stats_published" } }, { raw: true });
-  state("R06 un-publishing without the confirmation is refused (classic app: link to /next/)", "428 · /next/ · stats_published", `${blind.status} · ${blind.body?.nextUrl} · ${(await one("SELECT status FROM matches WHERE id = $1", [m.id])).status}`);
+  state("R06 un-publishing without the confirmation is refused (classic app: link to the new app, /)", "428 · / · stats_published", `${blind.status} · ${blind.body?.nextUrl} · ${(await one("SELECT status FROM matches WHERE id = $1", [m.id])).status}`);
   // UI: the reopen explains the consequence and asks.
   await login(page, W().admin.phone);
   await page.locator("nav.dock button", { hasText: "ניהול" }).click();

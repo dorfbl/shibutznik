@@ -67,7 +67,7 @@ export function InviteCard() {
   const { admin, toast } = useApp();
   const code = admin.organization?.join_code;
   if (!code) return null;
-  const link = `${location.origin}/next/?code=${code}`;
+  const link = `${location.origin}/?code=${code}`;
   const text = `הצטרפות ל${admin.organization.name}: ${link}`;
   return (
     <Reveal className="slab tight row" id="invite-card" style={{ flexWrap: "wrap", rowGap: 8 }}>
