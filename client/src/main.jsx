@@ -1238,7 +1238,7 @@ function PaymentCard({ payment, subscription }) {
   );
 }
 
-function AvatarUpload({ value, onChange }) {
+function AvatarUpload({ value, onChange, joinCode }) {
   const [uploading, setUploading] = useState(false);
   const [pendingFile, setPendingFile] = useState(null);
 
@@ -1254,7 +1254,10 @@ function AvatarUpload({ value, onChange }) {
     try {
       const formData = new FormData();
       formData.append("avatar", blob, "avatar.jpg");
-      const response = await fetch(`${API}/api/uploads/avatar`, { method: "POST", body: formData });
+      // Signed in: the session proves who uploads. Signing up: the club's
+      // join code does (the server refuses anything else).
+      const code = String(joinCode || "").trim();
+      const response = await fetch(`${API}/api/uploads/avatar${code ? `?code=${encodeURIComponent(code)}` : ""}`, { method: "POST", headers: authHeaders(), body: formData });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "העלאת התמונה נכשלה");
       onChange(payload.url);
@@ -1563,7 +1566,7 @@ function JoinRequest({ reload, setToast, organization, questionnaireEnabled, que
           </div>
           <input placeholder="סיסמה" type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} />
           <input placeholder="דרך מי הגעת" value={form.referral} onChange={(event) => setForm({ ...form, referral: event.target.value })} />
-          <AvatarUpload value={form.avatarUrl} onChange={(url) => setForm({ ...form, avatarUrl: url })} />
+          <AvatarUpload value={form.avatarUrl} joinCode={form.joinCode} onChange={(url) => setForm({ ...form, avatarUrl: url })} />
           <button className="primary" onClick={goNext} disabled={!basicValid || checkingPhone}>
             {checkingPhone ? "בודק…" : hasQuestionnaire ? "המשך" : "שלח בקשה לאישור"}
           </button>

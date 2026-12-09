@@ -26,6 +26,23 @@ import { onTabBack, pushTab, replaceTab } from "./lib/backstack.js";
 
 const IDLE_MS = 60 * 60 * 1000;
 
+// Opened from a push notification: /next/?go=<tab|inbox> (see sw.js). Read
+// once at start-up and removed from the address, so a refresh or Back does
+// not repeat it. Anything unknown is ignored (home); a tab the person may
+// not see (ניהול for a player) is corrected to home by Shell below.
+const PUSH_TABS = new Set(["home", "squad", "live", "stats", "admin", "inbox"]);
+const LAUNCH_GO = (() => {
+  try {
+    const params = new URLSearchParams(location.search);
+    const go = params.get("go");
+    if (go === null) return null;
+    params.delete("go");
+    const rest = params.toString();
+    history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+    return PUSH_TABS.has(go) ? go : "home";
+  } catch { return null; }
+})();
+
 // A screen whose code can't be loaded — a new version was deployed and the
 // old file is gone, or the network dropped while opening it — must not take
 // the whole app down (React would unmount everything). The rest of the app
@@ -56,6 +73,7 @@ function Shell() {
     const last = Number(localStorage.getItem("sq:active")) || 0;
     const fresh = !sessionStorage.getItem("sq:launched");
     sessionStorage.setItem("sq:launched", "1");
+    if (LAUNCH_GO) return LAUNCH_GO === "inbox" ? "home" : LAUNCH_GO;
     if (fresh || Date.now() - last > IDLE_MS) return "__auto";
     return localStorage.getItem("sq:tab") || "home";
   });
@@ -69,7 +87,7 @@ function Shell() {
   };
   useEffect(() => onTabBack((state) => setTabState(state?.tab || "home")), []);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(LAUNCH_GO === "inbox");
   const todos = useTodos({ goTab: (t) => { setInboxOpen(false); setTab(t); } });
 
   useEffect(() => {

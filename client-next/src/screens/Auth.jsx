@@ -162,7 +162,7 @@ function Join({ code }) {
         {step === 0 ? (
           <motion.div key="a" className="stack lg" initial={{ x: -30, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 30, opacity: 0 }}>
             <div className="row" style={{ justifyContent: "center" }}>
-              <AvatarPicker value={form.avatarUrl} name={form.fullName} onChange={(url) => setForm({ ...form, avatarUrl: url })} />
+              <AvatarPicker value={form.avatarUrl} name={form.fullName} joinCode={code} onChange={(url) => setForm({ ...form, avatarUrl: url })} />
             </div>
             <Field label="שם מלא" value={form.fullName} onChange={(v) => setForm({ ...form, fullName: v })} />
             <Field label="טלפון נייד" inputMode="tel" maxLength={10} value={form.phone} onChange={(v) => setForm({ ...form, phone: v.replace(/\D/g, "").slice(0, 10) })}

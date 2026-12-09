@@ -10,11 +10,15 @@ import webpush from "web-push";
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import { query, withClient } from "./db.js";
 import { hashPassword, verifyPassword } from "./passwords.js";
+import { createLimiter, detectImageType, UPLOAD_NAME, acceptableAvatarUrl, TRUSTED_PROXIES } from "./security.js";
+import { pushUrl } from "./push-links.js";
 
 dotenv.config();
 
 const app = express();
 const port = Number(process.env.API_PORT || 3015);
+// req.ip = the real client address behind the host nginx (see security.js).
+app.set("trust proxy", TRUSTED_PROXIES);
 
 app.use(cors({ origin: process.env.WEB_ORIGIN || true }));
 app.use(express.json());
@@ -36,23 +40,67 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 // no separate proxy location needed on the host.
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-const AVATAR_EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif" };
+// Who may upload (release preparation 2026-12-08): a signed-in active
+// player (profile photo), or someone in the middle of signing up who holds
+// the club's join code (?code=) — the same proof /api/players itself asks
+// for. The type is decided from the file's own bytes; the stored name is
+// always server-generated, so nothing the uploader sends reaches the path.
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 const uploadAvatar = multer({
-  storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
-    filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${AVATAR_EXTENSIONS[file.mimetype] || ""}`)
-  }),
-  fileFilter: (_req, file, cb) => cb(null, Boolean(AVATAR_EXTENSIONS[file.mimetype])),
-  limits: { fileSize: 5 * 1024 * 1024 }
+  storage: multer.memoryStorage(),
+  limits: { fileSize: AVATAR_MAX_BYTES, files: 1, fields: 5, parts: 6 }
 });
-app.use("/api/uploads", express.static(UPLOAD_DIR));
+const parseAvatar = (req, res) => new Promise((resolve) => uploadAvatar.single("avatar")(req, res, (err) => resolve(err || null)));
+const uploadLimiter = createLimiter({ windowMs: 60 * 60_000, max: 30 });
+// Wrong join codes (signup, organization lookup, phone check, uploads) —
+// per address, so guessing codes is slow while real signups never notice.
+const joinCodeFailures = createLimiter({ windowMs: 15 * 60_000, max: 20 });
+const TOO_MANY_TRIES = (seconds) => `יותר מדי ניסיונות. נסו שוב בעוד ${Math.max(1, Math.ceil(seconds / 60))} דקות.`;
+function refuseTooMany(res, limiter, key) {
+  res.set("Retry-After", String(limiter.retryAfter(key)));
+  return res.status(429).json({ error: TOO_MANY_TRIES(limiter.retryAfter(key)), code: "rate_limited" });
+}
+// A wrong join code from this address.
+function joinCodeMiss(req) {
+  joinCodeFailures.hit(`ip:${req.ip}`);
+}
+const ownHosts = (req) => [req.get("host"), process.env.WEB_ORIGIN && new URL(process.env.WEB_ORIGIN).host].filter(Boolean);
 
-app.post("/api/uploads/avatar", (req, res) => {
-  uploadAvatar.single("avatar")(req, res, (err) => {
-    if (err || !req.file) return res.status(400).json({ error: "יש להעלות תמונה (jpg/png/webp/gif) עד 5MB" });
-    res.status(201).json({ url: `/api/uploads/${req.file.filename}` });
-  });
-});
+app.post("/api/uploads/avatar", asyncRoute(async (req, res) => {
+  const user = await currentUser(req);
+  let bucket;
+  if (user) {
+    bucket = `user:${user.id}`;
+  } else {
+    const code = String(req.query.code || "").trim();
+    if (!code) return res.status(401).json({ error: "כדי להעלות תמונה יש להתחבר, או להזין קודם את קוד הארגון בטופס ההרשמה", code: "auth_required" });
+    if (joinCodeFailures.blocked(`ip:${req.ip}`)) return refuseTooMany(res, joinCodeFailures, `ip:${req.ip}`);
+    const { rows } = await query("SELECT id FROM organizations WHERE is_active AND upper(join_code) = upper($1)", [code]);
+    if (!rows[0]) {
+      joinCodeMiss(req);
+      return res.status(403).json({ error: "קוד ארגון לא תקין", code: "bad_join_code" });
+    }
+    bucket = `ip:${req.ip}`;
+  }
+  if (uploadLimiter.blocked(bucket)) return refuseTooMany(res, uploadLimiter, bucket);
+  const err = await parseAvatar(req, res);
+  if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "התמונה גדולה מדי — עד 5MB", code: "too_large" });
+  if (err || !req.file) return res.status(400).json({ error: "יש להעלות תמונה (jpg/png/webp/gif) עד 5MB", code: "no_image" });
+  const type = detectImageType(req.file.buffer);
+  if (!type) return res.status(400).json({ error: "הקובץ אינו תמונה תקינה (jpg/png/webp/gif)", code: "not_an_image" });
+  uploadLimiter.hit(bucket);
+  const name = `${crypto.randomUUID()}.${type}`;
+  await fs.promises.writeFile(path.join(UPLOAD_DIR, name), req.file.buffer, { flag: "wx", mode: 0o644 });
+  res.status(201).json({ url: `/api/uploads/${name}` });
+}));
+// Served only under the names the upload above creates, never sniffed or
+// run as anything but an image.
+app.use("/api/uploads", (req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  if (!UPLOAD_NAME.test(req.path.slice(1))) return res.status(404).end();
+  res.set({ "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" });
+  next();
+}, express.static(UPLOAD_DIR, { dotfiles: "deny", index: false, redirect: false }));
 
 const playerFields = `
   id, full_name, phone, role, status, avatar_url, joined_at,
@@ -594,12 +642,16 @@ app.get("/api/health", asyncRoute(async (_req, res) => {
 app.post("/api/organizations/lookup", asyncRoute(async (req, res) => {
   const code = String(req.body?.joinCode || "").trim();
   if (!code) return res.status(400).json({ error: "יש להזין קוד ארגון" });
+  if (joinCodeFailures.blocked(`ip:${req.ip}`)) return refuseTooMany(res, joinCodeFailures, `ip:${req.ip}`);
   const { rows } = await query(
     `SELECT id, name, slug FROM organizations
      WHERE is_active AND upper(join_code) = upper($1)`,
     [code]
   );
-  if (!rows[0]) return res.status(404).json({ error: "קוד ארגון לא נמצא" });
+  if (!rows[0]) {
+    joinCodeMiss(req);
+    return res.status(404).json({ error: "קוד ארגון לא נמצא" });
+  }
   const org = rows[0];
   // The signup form needs to know, up front, whether there's a second
   // (questionnaire) step to show — fetched here so it's one round trip
@@ -620,8 +672,33 @@ app.post("/api/organizations/lookup", asyncRoute(async (req, res) => {
   });
 }));
 
+// Brute-force protection (release preparation 2026-12-08). Only FAILED
+// sign-ins count, in three temporary buckets: this account from this address
+// (the tight one), this address across all accounts (one source guessing many
+// numbers — generous, since a club may share one Wi-Fi), and this account
+// from everywhere (many addresses against one person — needs several
+// addresses before it bites, so a stranger cannot lock someone out alone).
+// Every block ends by itself after 15 minutes; a successful sign-in clears
+// that account-and-address bucket. Used by both the classic and new apps.
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const loginFailByAccountIp = createLimiter({ windowMs: LOGIN_WINDOW_MS, max: 8 });
+const loginFailByIp = createLimiter({ windowMs: LOGIN_WINDOW_MS, max: 40 });
+const loginFailByAccount = createLimiter({ windowMs: LOGIN_WINDOW_MS, max: 30 });
+function loginBuckets(req, phone) {
+  const account = normalizeIsraeliMobile(phone) || String(phone || "").replace(/\D/g, "") || "-";
+  return [[loginFailByAccountIp, `${account}|${req.ip}`], [loginFailByIp, req.ip], [loginFailByAccount, account]];
+}
+
 app.post("/api/login", asyncRoute(async (req, res) => {
   const { phone, password, orgSlug } = req.body;
+  const buckets = loginBuckets(req, phone);
+  const full = buckets.find(([limiter, key]) => limiter.blocked(key));
+  if (full) {
+    const [limiter, key] = full;
+    res.set("Retry-After", String(limiter.retryAfter(key)));
+    return res.status(429).json({ error: `יותר מדי ניסיונות התחברות שגויים. נסו שוב בעוד ${Math.ceil(limiter.retryAfter(key) / 60)} דקות.`, code: "rate_limited" });
+  }
+  const failed = () => buckets.forEach(([limiter, key]) => limiter.hit(key));
   // Phone is unique per org, so one number may exist in several organizations.
   // Older accounts were stored exactly as typed at signup (usually local
   // "05XXXXXXXX"); newer ones are stored normalized to E.164 — matching
@@ -656,6 +733,7 @@ app.post("/api/login", asyncRoute(async (req, res) => {
   if (orgSlug) {
     const match = candidates.find((row) => row.org_slug === orgSlug);
     if (!match) {
+      if (!candidates.length) failed();
       return res.status(401).json({
         error: candidates.length
           ? "החשבון הזה לא קיים בארגון שנבחר"
@@ -663,6 +741,7 @@ app.post("/api/login", asyncRoute(async (req, res) => {
       });
     }
     delete match.password_hash;
+    buckets[0][0].reset(buckets[0][1]);
     await query(
       `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id)
        VALUES ($1, $2, 'login', 'player', $2)`,
@@ -672,6 +751,7 @@ app.post("/api/login", asyncRoute(async (req, res) => {
   }
 
   if (!candidates.length) {
+    failed();
     return res.status(401).json({ error: "טלפון או סיסמה לא נכונים, או שהחשבון עדיין לא אושר" });
   }
 
@@ -689,6 +769,7 @@ app.post("/api/login", asyncRoute(async (req, res) => {
 
   const user = candidates[0];
   delete user.password_hash;
+  buckets[0][0].reset(buckets[0][1]);
   await query(
     `INSERT INTO audit_log (org_id, actor_id, action, entity_type, entity_id)
      VALUES ($1, $2, 'login', 'player', $2)`,
@@ -1426,10 +1507,10 @@ async function processDelayedPushes() {
     const { rows } = await query(
       `UPDATE notification_log n SET pushed_at = now()
        WHERE n.push_after IS NOT NULL AND n.push_after <= now() AND n.pushed_at IS NULL
-       RETURNING n.id, n.title, n.body,
+       RETURNING n.id, n.title, n.body, n.kind,
          ARRAY(SELECT player_id FROM notification_recipients r WHERE r.notification_id = n.id) AS player_ids`
     );
-    await pushRecorded(rows.map((row) => ({ id: row.id, title: row.title, body: row.body, playerIds: row.player_ids })));
+    await pushRecorded(rows.map((row) => ({ id: row.id, title: row.title, body: row.body, playerIds: row.player_ids, url: pushUrl(row.kind) })));
   } catch (error) {
     console.error("delayed push failed", error.message);
   } finally {
@@ -1862,7 +1943,7 @@ async function recordNotification(db, { orgId, playerIds, title, body, kind, mat
     "INSERT INTO notification_recipients (notification_id, player_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
     [rows[0].id, ids]
   );
-  return push ? { id: rows[0].id, playerIds: ids, title, body } : null;
+  return push ? { id: rows[0].id, playerIds: ids, title, body, url: pushUrl(kind) } : null;
 }
 async function pushRecorded(list) {
   if (!PUSH_ENABLED) return;
@@ -1870,7 +1951,7 @@ async function pushRecorded(list) {
     try {
       // Archived and blocked players get no pushes (decision of 2026-12-08).
       const { rows: subs } = await query("SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN players p ON p.id = s.player_id AND p.status = 'active' WHERE s.player_id = ANY($1::uuid[])", [item.playerIds]);
-      const payload = JSON.stringify({ title: item.title, body: item.body });
+      const payload = JSON.stringify({ title: item.title, body: item.body, url: item.url || pushUrl(null) });
       const results = await Promise.allSettled(subs.map((sub) => webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
         .catch((error) => {
           if (error.statusCode === 404 || error.statusCode === 410) return query("DELETE FROM push_subscriptions WHERE id = $1", [sub.id]).then(() => { throw error; });
@@ -1914,7 +1995,7 @@ async function deliverNotification(orgId, senderId, players, title, body, audien
     [players.map((p) => p.id)]
   );
 
-  const payload = JSON.stringify({ title: title.trim(), body: body.trim() });
+  const payload = JSON.stringify({ title: title.trim(), body: body.trim(), url: pushUrl(null) });
   const results = await Promise.allSettled(
     subs.map((sub) =>
       webpush.sendNotification(
@@ -2195,7 +2276,14 @@ async function phoneRegisteredInOrg(orgId, phone) {
 // Unauthenticated, checked between the signup form's two steps: no point
 // walking someone through the (possibly long) questionnaire only to reject
 // their phone number at the very end.
+// Answers "is this number already a member" — limited per address so it
+// cannot be used to walk through phone numbers.
+const phoneChecks = createLimiter({ windowMs: 15 * 60_000, max: 60 });
 app.post("/api/players/check-phone", asyncRoute(async (req, res) => {
+  if (phoneChecks.blocked(`ip:${req.ip}`) || joinCodeFailures.blocked(`ip:${req.ip}`)) {
+    return refuseTooMany(res, phoneChecks.blocked(`ip:${req.ip}`) ? phoneChecks : joinCodeFailures, `ip:${req.ip}`);
+  }
+  phoneChecks.hit(`ip:${req.ip}`);
   const phone = String(req.body?.phone || "").trim();
   const joinCode = String(req.body?.joinCode || "").trim();
   if (!phone || !joinCode) return res.status(400).json({ error: "חסרים פרטים" });
@@ -2207,7 +2295,10 @@ app.post("/api/players/check-phone", asyncRoute(async (req, res) => {
     [joinCode]
   );
   const org = orgRows[0];
-  if (!org) return res.status(404).json({ error: "ארגון לא נמצא" });
+  if (!org) {
+    joinCodeMiss(req);
+    return res.status(404).json({ error: "ארגון לא נמצא" });
+  }
   res.json({ exists: await phoneRegisteredInOrg(org.id, phone) });
 }));
 
@@ -2227,6 +2318,8 @@ app.post("/api/players", asyncRoute(async (req, res) => {
   // slug — is what proves the applicant was actually invited to this club.
   const supplied = String(joinCode || "").trim();
   if (!supplied) return res.status(400).json({ error: "יש להזין קוד ארגון" });
+  if (joinCodeFailures.blocked(`ip:${req.ip}`)) return refuseTooMany(res, joinCodeFailures, `ip:${req.ip}`);
+  if (avatarUrl && !acceptableAvatarUrl(avatarUrl, ownHosts(req))) return res.status(400).json({ error: "תמונת הפרופיל לא תקינה — העלו אותה שוב", code: "bad_avatar" });
   const { rows: orgRows } = await query(
     `SELECT id FROM organizations
      WHERE is_active AND upper(join_code) = upper($1)
@@ -2234,7 +2327,10 @@ app.post("/api/players", asyncRoute(async (req, res) => {
     [supplied, orgSlug || null]
   );
   const org = orgRows[0];
-  if (!org) return res.status(404).json({ error: "ארגון לא נמצא" });
+  if (!org) {
+    joinCodeMiss(req);
+    return res.status(404).json({ error: "ארגון לא נמצא" });
+  }
   const orgId = org.id;
 
   if (await phoneRegisteredInOrg(orgId, phone)) {
@@ -2304,6 +2400,11 @@ app.patch("/api/players/me", asyncRoute(async (req, res) => {
   const user = await currentUser(req);
   if (!user) return res.status(401).json({ error: "נדרשת התחברות" });
   const { full_name, avatar_url } = req.body;
+  // Only the caller's own row; and only a photo uploaded here (or the
+  // default one) — unless it is the one already on the profile.
+  if (avatar_url && avatar_url !== user.avatar_url && !acceptableAvatarUrl(avatar_url, ownHosts(req))) {
+    return res.status(400).json({ error: "תמונת הפרופיל לא תקינה — העלו אותה שוב", code: "bad_avatar" });
+  }
   const { rows } = await query(
     `UPDATE players SET
       full_name = COALESCE($2, full_name),
@@ -2657,8 +2758,10 @@ app.delete("/api/admin/players/:playerId", asyncRoute(async (req, res) => {
     await client.query("DELETE FROM players WHERE id = $1 AND org_id = $2", [playerId, orgId]);
   });
   // Their uploaded photo, if it lives in our own uploads folder.
+  // Kept when another profile points at the same file.
   const fileName = String(player.avatar_url || "").match(/^\/api\/uploads\/([\w-]+\.(?:jpg|png|webp|gif))$/)?.[1];
-  if (fileName) fs.promises.unlink(path.join(UPLOAD_DIR, fileName)).catch(() => {});
+  const shared = fileName && (await query("SELECT 1 FROM players WHERE avatar_url LIKE '%/api/uploads/' || $1 LIMIT 1", [fileName])).rows.length;
+  if (fileName && !shared) fs.promises.unlink(path.join(UPLOAD_DIR, fileName)).catch(() => {});
   res.json({ ok: true });
 }));
 

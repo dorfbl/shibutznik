@@ -58,7 +58,7 @@ async function cropSquare(file) {
   canvas.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 3, side, side, 0, 0, 512, 512);
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
 }
-export function AvatarPicker({ value, name, onChange }) {
+export function AvatarPicker({ value, name, onChange, joinCode }) {
   const input = useRef(null);
   const [busy, setBusy] = useState(false);
   const { toast } = useApp();
@@ -69,7 +69,8 @@ export function AvatarPicker({ value, name, onChange }) {
       const blob = await cropSquare(file);
       const form = new FormData();
       form.append("avatar", blob, "avatar.jpg");
-      const res = await api("/api/uploads/avatar", { method: "POST", form });
+      // Signed in: the session proves who uploads; signing up: the invite's join code.
+      const res = await api(`/api/uploads/avatar${joinCode ? `?code=${encodeURIComponent(joinCode)}` : ""}`, { method: "POST", form });
       onChange(res.url.startsWith("http") ? res.url : `${API}${res.url}`);
     } catch (e) { toast(e.message || "העלאת התמונה נכשלה", "error"); }
     finally { setBusy(false); }
