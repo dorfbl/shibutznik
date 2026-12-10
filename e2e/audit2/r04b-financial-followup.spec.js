@@ -1,5 +1,5 @@
 // R04b · Batch 4 follow-up (decisions of 2026-12-07): open months without a
-// payment deadline, the classic app pointing to /next/ for financial flows,
+// payment deadline, the classic app pointing to the new app (/) for financial flows,
 // "ממתין לאישור תשלום" wording, and senior/registration-order conflicts.
 import { test } from "@playwright/test";
 import { W, apiAs, adminApi, adminHome, bundle, patchMatch, sheet, state, shot } from "./h.js";
@@ -40,7 +40,7 @@ test("open month without a deadline: warned, affected shown, deadline set withou
   await (await admin())("DELETE", `/api/admin/subscriptions/${sub.id}`);
 });
 
-test("classic app: financial flows that need /next/ say so and link there", async () => {
+test("classic app: financial flows that need the new app say so and link there (/)", async () => {
   const m = await round("R04b", "2028-08-06", { teams: 2, size: 2 });
   const ps = await oneTimers(W().ones.slice(0, 4), 0);
   for (const p of ps) await register(m, p);
@@ -52,7 +52,7 @@ test("classic app: financial flows that need /next/ say so and link there", asyn
   const sub = await (await admin())("POST", "/api/admin/subscriptions", { year: 2028, month: 10, pricePerMatch: 40 });
   const pub = await (await admin())("POST", `/api/admin/subscriptions/${sub.id}/publish`, {}, { raw: true });
   for (const [label, r] of [["payment reversal", rev], ["round deletion", del], ["month publish", pub]]) {
-    state(`R04b classic ${label}: refused with an explanation and a link to /next/`, "428 · /next/ · new app",
+    state(`R04b classic ${label}: refused with an explanation and a link to the new app (/)`, "428 · / · new app",
       `${r.status} · ${r.body?.nextUrl} · ${/באפליקציה החדשה/.test(r.body?.error || "") ? "new app" : r.body?.error}`);
   }
   state("R04b … and nothing changed", "paid · exists · draft",
