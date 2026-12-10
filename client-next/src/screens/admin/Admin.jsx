@@ -87,16 +87,18 @@ function FixtureStrip({ onNew }) {
   const current = admin.activeMatch?.match?.id;
   return (
     <div className="hscroll fixture-strip">
-      <button className="kpi" onClick={onNew} style={{ minWidth: 86, display: "grid", placeItems: "center", borderStyle: "dashed", color: "var(--volt)" }}>
-        <Plus size={20} /><small style={{ color: "var(--volt)" }}>מחזור חדש</small>
-      </button>
       {admin.fixtures.map((f) => (
         <motion.button key={f.id} whileTap={{ scale: 0.95 }} className="kpi" onClick={() => loadAdmin({ matchId: f.id })}
-          style={{ minWidth: 96, textAlign: "start", ...(f.id === current ? { background: "var(--volt)", color: "var(--volt-ink)", borderColor: "transparent" } : {}) }}>
+          aria-current={f.id === current ? "true" : undefined}
+          style={f.id === current ? { background: "var(--volt)", color: "var(--volt-ink)", borderColor: "transparent" } : undefined}>
           <b>{shortDate(f.match_date)}</b>
           <small style={f.id === current ? { color: "var(--volt-ink)" } : undefined}>{STAGES[stageIndex(f.status)].short} · {f.registration_count}</small>
         </motion.button>
       ))}
+      {/* Last in the strip (the left end in RTL): the rounds come first. */}
+      <button className="kpi new" onClick={onNew}>
+        <Plus size={16} /><small>מחזור חדש</small>
+      </button>
     </div>
   );
 }
