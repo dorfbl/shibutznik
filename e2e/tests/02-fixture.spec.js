@@ -122,11 +122,12 @@ test("registration switches: members, one-timers, public roster", async ({ page 
   await shot(page, "02-switches-on");
 });
 
-test("autobalance swipe is disabled while no pitch is full", async ({ page }) => {
+// Since 2026-12-09 the round card shows registration progress instead of a
+// disabled swipe: the autobalance swipe appears only once a pitch is full.
+test("no autobalance swipe while no pitch is full; the card shows how many are missing", async ({ page }) => {
   await asAdmin(page);
-  const sw = page.locator(".stage.now .swipe");
-  await expect(sw).toHaveCSS("pointer-events", "none");
-  await expect(page.getByText(/הקבוצות נבנות כשיש מגרש מלא/)).toBeVisible();
+  await expect(page.locator(".stage.now #draft-counts")).toContainText(/עוד \d+ למגרש מלא/);
+  await expect(page.locator(".stage.now .swipe")).toHaveCount(0);
 });
 
 test("a second fixture can be created and switched to from the strip, then deleted", async ({ page }) => {

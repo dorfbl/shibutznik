@@ -153,11 +153,14 @@ ${kept}${s.id === "teams_published" ? "\nחזרה ל״ההרכבים פורסמ�
             </button>
           </div>
         )}
-        <div className="small" id="draft-counts" style={{ lineHeight: 1.6 }}>
-          <b style={{ color: "var(--volt)" }}>{count(["attending"])}</b> מאושרים · <b style={{ color: "var(--gold)" }}>{count(["payment_pending"])}</b> לתשלום · <b style={{ color: "var(--ice)" }}>{count(["standby"])}</b> בהמתנה
-        </div>
-        <SwipeCommit label="החליקו לבניית קבוצות אוטומטית" icon={<Shuffle size={24} />} disabled={!seats}
-          onCommit={async () => { const r = await run(() => post(`/api/admin/matches/${m.id}/autobalance`), { ok: "הקבוצות נבנו ⚡" }); if (r) open("teams"); }} />
+        {/* One card says where registration stands and opens the list
+            (it replaces the separate counts line, progress chip, note and
+            "registrants" buttons). The swipe appears once it can be used. */}
+        <RegistrantsCard bundle={bundle} onOpen={() => open("queue")} />
+        {seats > 0 && (
+          <SwipeCommit label="החליקו לבניית קבוצות אוטומטית" icon={<Shuffle size={24} />}
+            onCommit={async () => { const r = await run(() => post(`/api/admin/matches/${m.id}/autobalance`), { ok: "הקבוצות נבנו ⚡" }); if (r) open("teams"); }} />
+        )}
         {regClosed && seats > 0 && (
           <div role="status" id="registration-closed">
             <button className="btn block" onClick={openRegistration} aria-label="ההרשמה סגורה — שחקנים לא יכולים להירשם. פתיחת ההרשמה"
@@ -166,8 +169,6 @@ ${kept}${s.id === "teams_published" ? "\nחזרה ל״ההרכבים פורסמ�
             </button>
           </div>
         )}
-        <small className="muted">{seats ? `המגרשים מתמלאים לפי הסדר. מי שלא נכנס למגרש מלא נשאר על הספסל — ואתם מחליטים.${count(["payment_pending"]) ? " מי שעוד לא שילם לא מעכב." : ""}` : `הקבוצות נבנות כשיש מגרש מלא של נרשמים (${capacityOf(m)})`}</small>
-        <button className="btn block" onClick={() => open("queue")} style={{ whiteSpace: "normal" }}><ClipboardList size={18} style={{ flex: "none" }} /> ניהול רשימת הנרשמים</button>
       </div>
     ),
     teams_draft: (
@@ -215,17 +216,19 @@ ${kept}${s.id === "teams_published" ? "\nחזרה ל״ההרכבים פורסמ�
   return (
     <Reveal className="slab">
       {/* Wraps on narrow phones: the round's actions drop below the date instead of pushing the card sideways. */}
-      <div className="row" style={{ alignItems: "flex-end", marginBottom: 6, flexWrap: "wrap", rowGap: 6 }}>
+      <div className="row" style={{ alignItems: "flex-start", marginBottom: 14, gap: 12 }}>
         <Flip value={String(dayNum(m.match_date)).padStart(2, "0")} size={40} />
-        <div className="grow" style={{ minWidth: 0, flexBasis: "55%" }}>
-          <div className="kicker" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{m.title} · {hhmm(m.starts_at)}</div>
+        <div className="grow" style={{ minWidth: 0, display: "grid", gap: 4, justifyItems: "start" }}>
+          <div className="kicker" style={{ whiteSpace: "normal", overflowWrap: "break-word" }}>{m.title} · {hhmm(m.starts_at)}</div>
           <div className="title sm">{monthDay(m.match_date)}</div>
+          {!["finished", "stats_published"].includes(m.status) && <RegistrationChip match={m} />}
         </div>
-        {!["finished", "stats_published"].includes(m.status) && (
-          <button className="btn ghost sm" onClick={() => open("postpone")} aria-label="דחייה"><CalendarClock size={16} /><span className="wide-only"> דחייה</span></button>
-        )}
-        {!["finished", "stats_published"].includes(m.status) && <RegistrationChip match={m} />}
-        <button className="btn ghost sm icon" onClick={() => open("edit")} aria-label="עריכת מחזור"><Pencil size={16} /></button>
+        <div className="row" style={{ gap: 6, flex: "none" }}>
+          {!["finished", "stats_published"].includes(m.status) && (
+            <button className="btn ghost sm icon" onClick={() => open("postpone")} aria-label="דחייה" title="דחיית מחזור"><CalendarClock size={18} /></button>
+          )}
+          <button className="btn ghost sm icon" onClick={() => open("edit")} aria-label="עריכת מחזור" title="עריכת מחזור"><Pencil size={16} /></button>
+        </div>
       </div>
       <NextStep bundle={bundle} open={open} />
       {m.previous_match_date && (
@@ -257,6 +260,34 @@ ${kept}${s.id === "teams_published" ? "\nחזרה ל״ההרכבים פורסמ�
   );
 }
 
+// Registration at a glance: progress to a full pitch, then who is in, who
+// still pays and who waits. The whole card opens the registrants list.
+function RegistrantsCard({ bundle, onOpen }) {
+  const m = bundle.match;
+  const count = (s) => bundle.registrations.filter((r) => s.includes(r.status)).length;
+  const seats = count(["attending", "payment_pending"]);
+  const waiting = count(["standby"]);
+  const unpaid = count(["payment_pending"]);
+  const cap = capacityOf(m);
+  const registered = seats + waiting;
+  const parts = seats
+    ? [unpaid && <><b style={{ color: "var(--gold)" }}>{unpaid}</b> לתשלום</>, waiting && <><b style={{ color: "var(--ice)" }}>{waiting}</b> בהמתנה</>].filter(Boolean)
+    : [];
+  return (
+    <button type="button" className="reg-card" id="draft-counts" onClick={onOpen} aria-label="ניהול רשימת הנרשמים" aria-describedby="draft-counts-text">
+      <span id="draft-counts-text" className="reg-card-text">
+        <span className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+          <span>{seats ? <><b className="reg-num">{seats}</b> במגרש</> : <><bdi dir="ltr"><b className="reg-num">{registered}</b><span className="muted">/{cap}</span></bdi> נרשמים</>}</span>
+          <span className="small" style={{ color: seats ? "var(--volt)" : "var(--gold)" }}>{seats ? "יש מגרש מלא" : `עוד ${Math.max(0, cap - registered)} למגרש מלא`}</span>
+        </span>
+        <span className="reg-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(((seats ? cap : registered) / cap) * 100))}%` }} /></span>
+        {parts.length > 0 && <span className="small muted">{parts.map((p, i) => <React.Fragment key={i}>{i ? " · " : ""}{p}</React.Fragment>)}</span>}
+      </span>
+      <ClipboardList size={18} style={{ flex: "none", color: "var(--ink-2)" }} />
+    </button>
+  );
+}
+
 function ResultsStateLine({ match }) {
   const rs = resultsState(match);
   return <div className={`chip ${rs.tone}`} id="results-state-line" data-state={rs.id} style={{ height: "auto", whiteSpace: "normal", padding: "6px 12px", justifySelf: "start" }}>תוצאות: {rs.text}</div>;
@@ -280,7 +311,7 @@ function stageGuide(bundle, admin) {
   let next;
   if (m.status === "draft") {
     // A closed registration is shown in the stage itself, with its button.
-    if (!seated.length) b.push({ tone: "gold", text: `${registered}/${cap} נרשמים — עוד ${Math.max(0, cap - (registered % cap || 0))} למגרש מלא`, action: "queue", label: "לנרשמים" });
+    // The registrants card in the stage shows progress and opens the list.
     next = seated.length ? `יש מגרש מלא — אפשר לבנות קבוצות${unpaid ? ` (${unpaid} שעוד לא שילמו לא מעכבים)` : ""}` : "פותחים הרשמה ומחכים למגרש מלא";
   } else if (m.status === "teams_draft") {
     // Bench and money already sit in "דורש טיפול" above — not repeated here.

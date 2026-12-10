@@ -552,3 +552,15 @@ a { color: var(--volt); }
 .team-pick[aria-pressed="true"] { background: var(--volt-dim); outline: 2px solid var(--volt); }
 .team-pick[aria-pressed="true"] small { color: var(--ink); font-weight: 800; }
 .stepper button:disabled { opacity: .35; }
+
+/* Admin round card: registration progress (opens the registrants list) */
+.reg-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: start;
+  border-radius: 18px; background: var(--slab-2); border: 1px solid var(--edge); color: var(--ink); cursor: pointer;
+  transition: transform .15s var(--spring);
+}
+.reg-card:active { transform: scale(.98); }
+.reg-card-text { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.reg-card .reg-num { font-family: var(--font-display); font-size: 20px; }
+.reg-bar { display: block; height: 6px; border-radius: 999px; background: var(--edge); overflow: hidden; }
+.reg-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--volt); }
