@@ -51,9 +51,12 @@ function RoundControl({ goArea }) {
   const [sheet, setSheet] = useState(null);
   const bundle = admin.activeMatch;
   return (
-    <div className="screen cols">
+    <div className="stack lg">
+      {/* Above both columns: on wide screens the tools column sits beside the
+          round, never beside (and over) the round switcher. */}
+      <FixtureStrip onNew={() => setSheet("new")} />
+      <div className="screen cols">
       <div className="stack lg">
-        <FixtureStrip onNew={() => setSheet("new")} />
         {/* Blocking problems first, then the round's stage and its main action,
             then the routine decisions (payments, reviews, join requests). */}
         <ActionCenter bundle={bundle} open={setSheet} goArea={goArea} part="urgent" />
@@ -67,6 +70,7 @@ function RoundControl({ goArea }) {
       </div>
       <div className="stack lg">
         {bundle && <Tools bundle={bundle} open={setSheet} />}
+      </div>
       </div>
       <FixtureSheet open={sheet === "new" || sheet === "edit"} editing={sheet === "edit" ? bundle?.match : null} onClose={() => setSheet(null)}
         registered={bundle ? bundle.registrations.filter((r) => ["attending", "payment_pending", "standby"].includes(r.status)).length : 0}
