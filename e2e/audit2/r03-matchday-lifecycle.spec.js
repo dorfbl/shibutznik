@@ -338,7 +338,7 @@ test("UI: cancel confirm explains the money; new round can open registration at 
   await page.locator(".sheet", { hasText: "לבטל את ההגעה?" }).getByRole("button", { name: "לא עכשיו" }).click();
   // Admin: create a round with registration opened from the creation sheet.
   await adminHome(page);
-  await page.locator(".hscroll .kpi", { hasText: "מחזור חדש" }).click();
+  await page.locator(".fixture-strip .kpi.new").click();
   await sheet(page).getByLabel("שם המחזור").fill("R03 פתוח מיד");
   await sheet(page).getByLabel("תאריך").fill("2028-02-06");
   await sheet(page).getByRole("switch").filter({ hasText: "שחקנים חד־פעמיים" }).click();

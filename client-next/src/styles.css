@@ -504,6 +504,10 @@ button.kpi { text-align: start; }
 .hscroll > * { scroll-snap-align: start; flex: none; }
 /* The round switcher on the admin screen: one compact line of tiles, so the
    round's own stage and main action get the first screen (A1-05). */
+.fixture-strip { display: flex; gap: 10px; align-items: stretch; }
+.fixture-strip .hscroll { flex: 1; min-width: 0; margin-inline-end: 0; padding-inline-end: 0; }
+.fixture-strip > .kpi.new { flex: none; }
+.fixture-strip .kpi.more { color: var(--ink-2); border-style: dashed; }
 .fixture-strip .kpi { display: grid; align-content: center; gap: 2px; min-height: 44px; padding: 5px 12px; border-radius: 14px; text-align: start; }
 .fixture-strip .kpi small { font-size: 11px; line-height: 1.2; white-space: nowrap; }
 .fixture-strip .kpi b { font-size: 17px; line-height: 1; }

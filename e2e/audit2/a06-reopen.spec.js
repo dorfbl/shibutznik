@@ -92,7 +92,7 @@ test("reopen a published round and correct a score", async ({ page }) => {
 test("next round: create from the strip; players see the new one, old results stay reachable", async ({ page, browser }) => {
   await adminHome(page);
   const f = flow(page, "Admin · open the next round (from a closed one)", "experienced admin");
-  await f.tap(page.locator(".hscroll .kpi", { hasText: "מחזור חדש" }), { sheet: true });
+  await f.tap(page.locator(".fixture-strip .kpi.new"), { sheet: true });
   await f.type(sheet(page).getByLabel("שם המחזור"), "מחזור 2");
   await f.type(sheet(page).getByLabel("תאריך"), "2026-12-15");
   await f.tap(sheet(page).getByRole("button", { name: "פתיחת המחזור" }));

@@ -40,7 +40,7 @@ test("slow network: double tap on 'פתיחת המחזור' creates one round", 
   const count0 = (await adminState()).fixtures.length;
   await adminHome(page);
   await page.route("**/api/admin/matches", async (route) => { if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 2500)); await route.continue(); });
-  await page.locator(".hscroll .kpi", { hasText: "מחזור חדש" }).click();
+  await page.locator(".fixture-strip .kpi.new").click();
   await sheet(page).getByLabel("שם המחזור").fill("כפול?");
   await sheet(page).getByLabel("תאריך").fill("2027-01-05");
   const btn = sheet(page).getByRole("button", { name: "פתיחת המחזור" });

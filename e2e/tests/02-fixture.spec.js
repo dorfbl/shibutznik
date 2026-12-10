@@ -132,7 +132,7 @@ test("no autobalance swipe while no pitch is full; the card shows how many are m
 
 test("a second fixture can be created and switched to from the strip, then deleted", async ({ page }) => {
   await asAdmin(page);
-  await page.locator(".hscroll .kpi", { hasText: "מחזור חדש" }).click();
+  await page.locator(".fixture-strip .kpi.new").click();
   const s = sheet(page);
   await s.getByLabel("שם המחזור").fill("מחזור למחיקה");
   await s.getByLabel("תאריך").fill("2026-12-27");
@@ -151,7 +151,7 @@ test("a second fixture can be created and switched to from the strip, then delet
   const shown = await page.locator(".stages").count() ? await page.locator(".slab").filter({ has: page.locator(".stages") }).innerText() : "";
   if (!/מחזור הבדיקות/.test(shown)) {
     finding("Fixture", "medium", "After deleting a fixture the admin isn't returned to the remaining one", "The stage track shows: " + shown.replace(/\s+/g, " ").slice(0, 80));
-    await page.locator(".hscroll .kpi").nth(1).click();
+    await page.locator(".fixture-strip .hscroll .kpi").first().click();
   }
   const a = await adminApi();
   const fixtures = (await a("GET", "/api/admin")).fixtures;

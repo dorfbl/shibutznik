@@ -102,7 +102,7 @@ test("D1 in the assistant's screens: no inaccessible controls, money shown as wa
   const text = await center.innerText();
   state("D1 assistant sees money items as 'waiting for the full admin', no money buttons", true,
     /ממתין למנהל הראשי/.test(text) && (await center.getByRole("button", { name: "שולם" }).count()) === 0 && (await center.getByRole("button", { name: "זיכוי", exact: true }).count()) === 0);
-  await page.locator(".hscroll .kpi").first().click();
+  await page.locator(".fixture-strip .kpi.new").click();
   const create = sheet(page);
   state("D1 create-round sheet shows the club price, no price field", "no field · price shown",
     `${(await create.getByLabel("מחיר לחד־פעמי (₪)").count()) ? "field" : "no field"} · ${/המחיר של המועדון/.test(await create.innerText()) ? "price shown" : "?"}`);

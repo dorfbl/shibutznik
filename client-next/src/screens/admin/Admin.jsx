@@ -86,20 +86,38 @@ function RoundControl({ goArea }) {
   );
 }
 
+// The round switcher: open rounds and the 3 latest finished ones (older ones
+// behind "+N"), scrolling; "new round" stays pinned at the end (the left in
+// RTL), always visible without scrolling.
+const RECENT_FINISHED = 3;
 function FixtureStrip({ onNew }) {
   const { admin, loadAdmin } = useApp();
   const current = admin.activeMatch?.match?.id;
+  const [all, setAll] = useState(false);
+  const list = admin.fixtures;
+  let finishedKept = 0;
+  const shown = all ? list : list.filter((f) => f.status !== "stats_published" || f.id === current || finishedKept++ < RECENT_FINISHED);
+  const hidden = list.length - shown.length;
   return (
-    <div className="hscroll fixture-strip">
-      {admin.fixtures.map((f) => (
-        <motion.button key={f.id} whileTap={{ scale: 0.95 }} className="kpi" onClick={() => loadAdmin({ matchId: f.id })}
-          aria-current={f.id === current ? "true" : undefined}
-          style={f.id === current ? { background: "var(--volt)", color: "var(--volt-ink)", borderColor: "transparent" } : undefined}>
-          <b>{shortDate(f.match_date)}</b>
-          <small style={f.id === current ? { color: "var(--volt-ink)" } : undefined}>{STAGES[stageIndex(f.status)].short} · {f.registration_count}</small>
-        </motion.button>
-      ))}
-      {/* Last in the strip (the left end in RTL): the rounds come first. */}
+    <div className="fixture-strip">
+      <div className="hscroll">
+        {shown.map((f) => (
+          <motion.button key={f.id} whileTap={{ scale: 0.95 }} className="kpi" onClick={() => loadAdmin({ matchId: f.id })}
+            aria-current={f.id === current ? "true" : undefined}
+            style={f.id === current ? { background: "var(--volt)", color: "var(--volt-ink)", borderColor: "transparent" } : undefined}>
+            <b>{shortDate(f.match_date)}</b>
+            <small style={f.id === current ? { color: "var(--volt-ink)" } : undefined}>{STAGES[stageIndex(f.status)].short} · {f.registration_count}</small>
+          </motion.button>
+        ))}
+        {hidden > 0 && (
+          <button className="kpi more" onClick={() => setAll(true)} aria-label={`עוד ${hidden} מחזורים קודמים`}>
+            <b><bdi dir="ltr">+{hidden}</bdi></b><small>קודמים</small>
+          </button>
+        )}
+        {all && list.length > RECENT_FINISHED && (
+          <button className="kpi more" onClick={() => setAll(false)}><small>פחות</small></button>
+        )}
+      </div>
       <button className="kpi new" onClick={onNew}>
         <Plus size={16} /><small>מחזור חדש</small>
       </button>
